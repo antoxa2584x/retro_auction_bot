@@ -3,6 +3,7 @@ import { makeKb, confirmBidKb, confirmManualBidKb, makeOutbidKb } from '../../ut
 import { scheduleClose, closeAuction } from "../../services/scheduler.js";
 import { logAuctionNotFound } from '../../services/diagnostics.js';
 import { isProfileVisible } from '../../services/visibility.js';
+import { isBanned } from '../../services/bans.js';
 import { getAuctionLink, truncateCaption } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -111,6 +112,12 @@ export function registerBidHandlers(bot) {
             const price = Number(priceStr);
 
             const user = from;
+
+            if (isBanned(user.id)) {
+                await bot.answerCallbackQuery(query.id, { text: t('ban.banned_alert_self'), show_alert: true }).catch(() => {});
+                await bot.sendMessage(chatId, t('ban.banned_text'), { parse_mode: 'HTML' }).catch(() => {});
+                return;
+            }
 
             // An account with no @username gives the seller no handle to reach
             // the winner by once the auction closes. A tg://user?id= link can

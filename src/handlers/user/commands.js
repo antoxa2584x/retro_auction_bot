@@ -17,6 +17,8 @@ import {
 } from '../../utils/keyboards.js';
 import { registerUserPostHandlers, handleUserPostInput, beginUserPost } from './post.js';
 import { registerSupportHandlers, handleSupportInput } from './support.js';
+import { registerBanRequestHandlers, handleBanRequestInput } from './ban.js';
+import { isBanned } from '../../services/bans.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -164,6 +166,9 @@ export function registerUserCommands(bot) {
 
         const restartHandled = await handleUserRestartInput(bot, msg);
         if (restartHandled) return;
+
+        const banRequestHandled = await handleBanRequestInput(bot, msg);
+        if (banRequestHandled) return;
     });
     bot.onText(/^\/start(?:\s+(.+))?$/, async (msg, match) => {
         const payload = match[1];
@@ -192,6 +197,9 @@ export function registerUserCommands(bot) {
                 if (now >= end || row.status !== 'active') {
                     await closeAuction(bot, targetChatId, targetMessageId).catch(e => console.error('closeAuction (bid deep-link) failed:', e.message));
                     return bot.sendMessage(chatId, t('bid.finished'), { parse_mode: 'HTML' }).catch(() => {});
+                }
+                if (isBanned(msg.from.id)) {
+                    return bot.sendMessage(chatId, t('ban.banned_text'), { parse_mode: 'HTML' }).catch(() => {});
                 }
                 // No @username means the seller would have no handle to reach
                 // the winner once the auction closes. Block it here rather than
@@ -441,6 +449,11 @@ export function registerUserCommands(bot) {
                 logAuctionNotFound('request_restart', targetChatId, targetMessageId, { user_id: userId });
                 return bot.answerCallbackQuery(query.id, { text: t('bid.not_found'), show_alert: true });
             }
+            // A restart puts the lot back up for sale — same as submitting one.
+            if (isBanned(userId)) {
+                await bot.answerCallbackQuery(query.id, { text: t('ban.banned_alert_self'), show_alert: true }).catch(() => {});
+                return;
+            }
 
             await bot.answerCallbackQuery(query.id).catch(() => {});
             
@@ -511,6 +524,12 @@ export function registerUserCommands(bot) {
             const { data: d } = session;
             restartSessions.delete(userId);
 
+            // Banned while the request was being filled in.
+            if (isBanned(userId)) {
+                await bot.sendMessage(chatId, t('ban.banned_text'), { parse_mode: 'HTML' });
+                return;
+            }
+
             // Drop the claim an earlier settled request left on this auction —
             // a rejection keeps it for good — so admins can act on this new one
             // instead of being told it was "already processed".
@@ -558,6 +577,7 @@ export function registerUserCommands(bot) {
         }
     });
     registerSupportHandlers(bot);
+    registerBanRequestHandlers(bot);
     bot.onText(/^\/won$/, async (msg) => {
         const userId = msg.from.id;
         const chatId = msg.chat.id;

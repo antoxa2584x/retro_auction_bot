@@ -14,6 +14,7 @@ import { TZ, getMaxUserAuctions, isUserPostEnabled } from "../../config/env.js";
 import { formatInTimeZone } from 'date-fns-tz';
 import { addDays, set } from 'date-fns';
 import { t } from '../../services/i18n.js';
+import { isBanned } from '../../services/bans.js';
 import { buildAuctionText, sanitizeHtml, deriveTitle, truncateCaption, formatPosterLink, escapeHtml } from '../../utils/utils.js';
 import { getCategories } from '../../services/categories.js';
 
@@ -220,6 +221,12 @@ export function registerUserPostHandlers(bot) {
             // rapid double-tap can't insert a second pending auction / re-notify admins.
             userSessions.delete(from.id);
 
+            // Banned while the submission was being filled in.
+            if (isBanned(from.id)) {
+                await bot.sendMessage(chatId, t('ban.banned_text'), { parse_mode: 'HTML' });
+                return;
+            }
+
             q.insertPendingAuction.run({
                 user_id: sessionData.user_id,
                 username: sessionData.username,
@@ -384,6 +391,11 @@ function getAuctionAllowance(userId) {
  *   should stop.
  */
 async function refusePosting(bot, chatId, userId) {
+    if (isBanned(userId)) {
+        await bot.sendMessage(chatId, t('ban.banned_text'), { parse_mode: 'HTML' });
+        return true;
+    }
+
     if (!isUserPostEnabled()) {
         await bot.sendMessage(chatId, t('admin.user_post_disabled'), { parse_mode: 'HTML' });
         return true;

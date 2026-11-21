@@ -151,6 +151,37 @@ db.exec(`
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    -- Users barred from bidding and from submitting auctions. user_name is
+    -- captured at ban time so the ban list can name people who never show up
+    -- in participants (a seller who only ever posted).
+    CREATE TABLE IF NOT EXISTS banned_users
+    (
+        user_id INTEGER PRIMARY KEY,
+        user_name TEXT,
+        reason TEXT,
+        banned_by INTEGER,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- A seller asking to ban their lot's winner, or a winner asking to ban the
+    -- seller, with the explanation an admin reviews before confirming.
+    CREATE TABLE IF NOT EXISTS ban_requests
+    (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        requester_id INTEGER,
+        requester_name TEXT,
+        target_id INTEGER,
+        target_role TEXT, -- winner, owner
+        chat_id INTEGER,
+        message_id INTEGER,
+        title TEXT,
+        explanation TEXT,
+        status TEXT DEFAULT 'pending', -- pending, approved, declined
+        handled_by INTEGER,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        handled_at DATETIME
+    );
+
     -- Covering index for the hot bid-path queries (getLastBid, getNewLeader,
     -- checkBidExists, selectBidsForInfo, getBidders) which all filter by
     -- (chat_id, message_id) and often order by ts.
@@ -939,6 +970,50 @@ export const q = {
   setUserVisibility: db.prepare(`
     INSERT INTO user_visibility (user_id, visible, checked_at) VALUES (?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET visible = excluded.visible, checked_at = excluded.checked_at
+  `),
+
+  // Bans
+  getBan: db.prepare(`SELECT * FROM banned_users WHERE user_id = ?`),
+  /**
+   * Bans a user. A user who is already banned keeps the original record, so
+   * `changes === 0` means nothing changed.
+   * @type {import('better-sqlite3').Statement}
+   */
+  insertBan: db.prepare(`
+    INSERT OR IGNORE INTO banned_users (user_id, user_name, reason, banned_by)
+    VALUES (?, ?, ?, ?)
+  `),
+  deleteBan: db.prepare(`DELETE FROM banned_users WHERE user_id = ?`),
+  getBansPaginated: db.prepare(`SELECT * FROM banned_users ORDER BY created_at DESC, user_id DESC LIMIT ? OFFSET ?`),
+  countBans: db.prepare(`SELECT COUNT(*) as count FROM banned_users`),
+
+  // Ban requests
+  insertBanRequest: db.prepare(`
+    INSERT INTO ban_requests (requester_id, requester_name, target_id, target_role, chat_id, message_id, title, explanation)
+    VALUES (@requester_id, @requester_name, @target_id, @target_role, @chat_id, @message_id, @title, @explanation)
+  `),
+  getBanRequest: db.prepare(`SELECT * FROM ban_requests WHERE id = ?`),
+  getPendingBanRequests: db.prepare(`SELECT * FROM ban_requests WHERE status = 'pending' ORDER BY created_at ASC, id ASC`),
+  countPendingBanRequests: db.prepare(`SELECT COUNT(*) as count FROM ban_requests WHERE status = 'pending'`),
+  /**
+   * An open request from this user about this auction, so the same complaint
+   * can't be queued twice.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getPendingBanRequestFor: db.prepare(`
+    SELECT id FROM ban_requests
+     WHERE requester_id = ? AND chat_id = ? AND message_id = ? AND status = 'pending'
+  `),
+  /**
+   * Settles a request. Only a pending one can be settled, so two admins acting
+   * at once can't both confirm or decline it: `changes === 0` means another
+   * admin got there first.
+   * @type {import('better-sqlite3').Statement}
+   */
+  settleBanRequest: db.prepare(`
+    UPDATE ban_requests
+       SET status = ?, handled_by = ?, handled_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND status = 'pending'
   `),
 
   // Support messages

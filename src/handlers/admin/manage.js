@@ -35,6 +35,7 @@ import {
 } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { attachAuctionKeyboard } from '../../utils/publish.js';
+import { isBanned } from '../../services/bans.js';
 import { reconstructAuctionText } from '../../utils/parse.js';
 
 function isAdmin(userId) {
@@ -89,7 +90,7 @@ async function cleanupReview(bot, chatId, userId, { keepMsgId = null } = {}) {
  * @param {number} targetMsgId - Auction's message ID.
  * @returns {Promise<boolean>} false when the auction row no longer exists.
  */
-async function sendAdminAuctionView(bot, chatId, messageId, targetChatId, targetMsgId) {
+export async function sendAdminAuctionView(bot, chatId, messageId, targetChatId, targetMsgId) {
     const a = q.getAuction.get(targetChatId, targetMsgId);
     if (!a) return false;
 
@@ -120,7 +121,7 @@ async function sendAdminAuctionView(bot, chatId, messageId, targetChatId, target
             link: link
         });
 
-    const kb = makeAdminAuctionActionKb(targetChatId, targetMsgId, a.status);
+    const kb = makeAdminAuctionActionKb(targetChatId, targetMsgId, a.status, a);
     try {
         await safeEditMessage(bot, chatId, messageId, text, {
             parse_mode: 'HTML',
@@ -145,7 +146,7 @@ async function sendAdminAuctionView(bot, chatId, messageId, targetChatId, target
  * @param {string} text - Screen text.
  * @param {Object} replyMarkup - Inline keyboard.
  */
-async function showAdminList(bot, message, text, replyMarkup) {
+export async function showAdminList(bot, message, text, replyMarkup) {
     const chatId = message.chat.id;
     const opts = { parse_mode: 'HTML', reply_markup: replyMarkup, link_preview_options: { is_disabled: true } };
     if (!message.photo) {
@@ -178,6 +179,10 @@ export function registerManageHandlers(bot) {
 
             const a = q.getAuction.get(targetChatId, targetMsgId);
             if (!a) return bot.answerCallbackQuery(query.id, { text: t('bid.not_found'), show_alert: true });
+
+            if (isBanned(targetUserId)) {
+                return bot.answerCallbackQuery(query.id, { text: t('ban.author_banned_alert'), show_alert: true }).catch(() => {});
+            }
 
             // Atomically claim this restart request. If another admin already
             // approved or rejected it, the claim fails and we bail out so the
@@ -516,6 +521,12 @@ export function registerManageHandlers(bot) {
             // to the channel twice.
             if (p.status !== 'pending') {
                 return bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_already_handled'), show_alert: true }).catch(() => {});
+            }
+
+            // Submitted before its author was banned: a banned user must not get
+            // a lot into the channel, so it can only be rejected now.
+            if (isBanned(p.user_id)) {
+                return bot.answerCallbackQuery(query.id, { text: t('ban.author_banned_alert'), show_alert: true }).catch(() => {});
             }
 
             // The end time was picked at submission; if review took longer, it
@@ -1198,7 +1209,7 @@ export async function sendAdminPanel(bot, chatId, isEdit = false, messageId = nu
     const finished = q.getRecentlyFinishedAuctions.all();
 
     let text = t('admin.panel_header') + '\n\n';
-    let kb = makeAdminPanelKb();
+    let kb = makeAdminPanelKb(q.countPendingBanRequests.get().count);
 
     if (active.length === 0 && finished.length === 0) {
         text += t('admin.no_auctions_in_db');

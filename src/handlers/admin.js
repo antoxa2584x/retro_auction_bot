@@ -5,6 +5,7 @@ import { registerManageHandlers, sendAdminPanel } from './admin/manage.js';
 import { registerPostHandlers, handlePostInput } from './admin/post.js';
 import { registerBroadcastHandlers, handleBroadcastInput } from './admin/broadcast.js';
 import { registerAdminSupportHandlers, handleAdminSupportInput } from './admin/support.js';
+import { registerBanHandlers, handleAdminBanInput } from './admin/bans.js';
 import { t } from '../services/i18n.js';
 
 export function registerAdminHandlers(bot) {
@@ -14,6 +15,7 @@ export function registerAdminHandlers(bot) {
     registerPostHandlers(bot);
     registerBroadcastHandlers(bot);
     registerAdminSupportHandlers(bot);
+    registerBanHandlers(bot);
 
     // Handle messages (text and photo)
     bot.on('message', async (msg) => {
@@ -50,6 +52,12 @@ export function registerAdminHandlers(bot) {
         // Support input handling
         const supportHandled = await handleAdminSupportInput(bot, msg);
         if (supportHandled) {
+            return;
+        }
+
+        // "Ban by ID" input handling
+        const banHandled = await handleAdminBanInput(bot, msg);
+        if (banHandled) {
             return;
         }
 

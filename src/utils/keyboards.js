@@ -2,6 +2,7 @@ import {BOT_USERNAME, isUserPostEnabled, getContactNickname} from '../config/env
 import {t, getCurrency} from '../services/i18n.js';
 import { q } from '../services/db.js';
 import { adminContactLabel, adminContactValue } from './utils.js';
+import { getBanTarget, isBanned, isAdminUser } from '../services/bans.js';
 
 /**
  * Creates the main auction keyboard for the channel post.
@@ -216,15 +217,20 @@ export function makeAdminPendingRejectKb(id) {
 /**
  * Creates the main admin panel keyboard.
  *
+ * @param {number} [banRequestCount] - Ban requests awaiting a decision.
  * @returns {Object} Inline keyboard object.
  */
-export function makeAdminPanelKb() {
+export function makeAdminPanelKb(banRequestCount = 0) {
     return {
         inline_keyboard: [
             [{text: t('admin.kb.view_active'), callback_data: 'adm_active'}],
             [{text: t('admin.kb.view_finished'), callback_data: 'adm_finished'}],
             [{text: t('admin.kb.pending_auctions'), callback_data: 'adm_pending'}],
             [{text: t('admin.kb.support_history'), callback_data: 'adm_support_history'}],
+            [{
+                text: banRequestCount > 0 ? t('ban.kb.panel_with_requests', {count: banRequestCount}) : t('ban.kb.panel'),
+                callback_data: 'adm_bans'
+            }],
             [{text: t('admin.post_new'), callback_data: 'adm_post', style: 'success'}],
             [{text: t('admin.kb.broadcast'), callback_data: 'adm_broadcast', style: 'primary'}],
             [{text: t('admin.kb.settings'), callback_data: 'adm_settings', style: 'danger'}]
@@ -363,6 +369,21 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
             callback_data: `request_restart:${auction.chat_id}:${auction.message_id}`,
             style: 'primary'
         }]);
+    }
+
+    // The seller can report the winner of their lot and the winner the seller.
+    // In these lists the viewer is the seller ('created') or the winner ('won').
+    if (auction && (prefix === 'created' || prefix === 'won')) {
+        const role = prefix === 'created' ? 'winner' : 'owner';
+        const viewerId = prefix === 'created' ? auction.creator_id : auction.leader_id;
+        const targetId = getBanTarget(auction, viewerId, role);
+        if (targetId && !isBanned(targetId)) {
+            buttons.push([{
+                text: t(role === 'winner' ? 'ban.kb.request_ban_winner' : 'ban.kb.request_ban_owner'),
+                callback_data: `ban_req:${role === 'winner' ? 'w' : 'o'}:${auction.chat_id}:${auction.message_id}`,
+                style: 'danger'
+            }]);
+        }
     }
 
     if (total > 1) {
@@ -942,9 +963,10 @@ export function makeAdminFinishedKb(auctions, page = 0, totalCount = 0) {
  * @param {number} chatId - Chat ID.
  * @param {number} messageId - Message ID.
  * @param {string} status - Current status of the auction.
+ * @param {Object} [auction] - Auction row, for the ban buttons.
  * @returns {Object} Inline keyboard object.
  */
-export function makeAdminAuctionActionKb(chatId, messageId, status) {
+export function makeAdminAuctionActionKb(chatId, messageId, status, auction = null) {
     const buttons = [];
     if (status === 'finished') {
         buttons.push([{
@@ -970,6 +992,24 @@ export function makeAdminAuctionActionKb(chatId, messageId, status) {
         callback_data: `adm_undo_bid:${chatId}:${messageId}`,
         style: 'danger'
     }]);
+
+    // Ban / unban the winner and the seller of a finished lot. Admins can't be
+    // banned, so a lot an admin posted only offers the winner.
+    if (auction && status === 'finished') {
+        const parties = [
+            {role: 'w', userId: auction.leader_id, ban: 'ban.kb.ban_winner', unban: 'ban.kb.unban_winner'},
+            {role: 'o', userId: auction.creator_id, ban: 'ban.kb.ban_owner', unban: 'ban.kb.unban_owner'}
+        ];
+        const row = [];
+        for (const p of parties) {
+            if (!p.userId || isAdminUser(p.userId)) continue;
+            if (p.role === 'o' && p.userId === auction.leader_id) continue;
+            row.push(isBanned(p.userId)
+                ? {text: t(p.unban), callback_data: `adm_unban_party:${p.role}:${chatId}:${messageId}`}
+                : {text: t(p.ban), callback_data: `adm_ban_ask:${p.role}:${chatId}:${messageId}`, style: 'danger'});
+        }
+        if (row.length > 0) buttons.push(row);
+    }
 
     if (status === 'finished') {
         buttons.push([{text: t('common.back'), callback_data: 'adm_finished', style: 'primary'}]);
@@ -1109,6 +1149,114 @@ export function makeAdminBroadcastConfirmKb() {
         inline_keyboard: [
             [{text: t('admin.kb.broadcast_send'), callback_data: 'broadcast_confirm', style: 'success'}],
             [{text: t('common.cancel'), callback_data: 'broadcast_cancel', style: 'danger'}]
+        ]
+    };
+}
+
+/** Banned users listed per page of the ban list. */
+export const BAN_LIST_PAGE_SIZE = 10;
+
+/**
+ * Creates the ban list keyboard: the ban request queue, one row per banned
+ * user, pagination and manual ban.
+ *
+ * @param {Array} bans - banned_users rows on the current page.
+ * @param {number} page - Zero-based page index.
+ * @param {number} totalCount - Banned users across all pages.
+ * @param {number} requestCount - Ban requests awaiting a decision.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeAdminBansKb(bans, page = 0, totalCount = 0, requestCount = 0) {
+    const buttons = [
+        [{text: t('ban.kb.requests', {count: requestCount}), callback_data: 'adm_ban_reqs'}]
+    ];
+
+    for (const b of bans) {
+        buttons.push([{
+            text: `🚫 ${b.user_name || b.user_id}`,
+            callback_data: `adm_banned_view:${b.user_id}:${page}`
+        }]);
+    }
+
+    const totalPages = Math.ceil(totalCount / BAN_LIST_PAGE_SIZE);
+    if (totalPages > 1) {
+        const row = [];
+        if (page > 0) {
+            row.push({ text: '⬅️', callback_data: `adm_bans:${page - 1}` });
+        }
+        row.push({ text: `${page + 1} / ${totalPages}`, callback_data: 'none' });
+        if (page < totalPages - 1) {
+            row.push({ text: '➡️', callback_data: `adm_bans:${page + 1}` });
+        }
+        buttons.push(row);
+    }
+
+    buttons.push([{text: t('ban.kb.add'), callback_data: 'adm_ban_add', style: 'danger'}]);
+    buttons.push([{text: t('admin.kb.back_to_panel'), callback_data: 'adm_list', style: 'primary'}]);
+    return {inline_keyboard: buttons};
+}
+
+/**
+ * Creates the keyboard for one banned user.
+ *
+ * @param {number} userId - Banned user's ID.
+ * @param {number} page - Ban list page to return to.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeAdminBannedViewKb(userId, page = 0) {
+    return {
+        inline_keyboard: [
+            [{text: t('ban.kb.unban'), callback_data: `adm_unban:${userId}:${page}`, style: 'success'}],
+            [{text: t('common.back'), callback_data: `adm_bans:${page}`, style: 'primary'}]
+        ]
+    };
+}
+
+/**
+ * Creates the keyboard listing ban requests awaiting a decision.
+ *
+ * @param {Array} requests - Rows from getPendingBanRequests.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeAdminBanRequestsKb(requests) {
+    const buttons = requests.map(r => [{
+        text: `📨 ${r.requester_name || r.requester_id} → ${r.title}`,
+        callback_data: `adm_banrq_view:${r.id}`
+    }]);
+    buttons.push([{text: t('common.back'), callback_data: 'adm_bans', style: 'primary'}]);
+    return {inline_keyboard: buttons};
+}
+
+/**
+ * Creates the confirm/decline keyboard of a ban request.
+ *
+ * @param {number} id - Ban request ID.
+ * @param {boolean} [withBack] - Add a back button to the request queue.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeAdminBanRequestKb(id, withBack = false) {
+    const rows = [[
+        {text: t('ban.kb.confirm'), callback_data: `adm_banrq_ok:${id}`, style: 'danger'},
+        {text: t('ban.kb.decline'), callback_data: `adm_banrq_no:${id}`}
+    ]];
+    if (withBack) rows.push([{text: t('common.back'), callback_data: 'adm_ban_reqs', style: 'primary'}]);
+    return {inline_keyboard: rows};
+}
+
+/**
+ * Creates the confirmation keyboard for banning the winner or the seller of a
+ * lot from its admin card.
+ *
+ * @param {string} role - 'w' (winner) or 'o' (owner).
+ * @param {number} chatId - Auction chat ID.
+ * @param {number} msgId - Auction message ID.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeAdminBanConfirmKb(role, chatId, msgId) {
+    return {
+        inline_keyboard: [
+            [{text: t('ban.kb.confirm_yes'), callback_data: `adm_ban_do:${role}:${chatId}:${msgId}`, style: 'danger'}],
+            [{text: t('common.cancel'), callback_data: `adm_view:${chatId}:${msgId}`, style: 'primary'}]
         ]
     };
 }

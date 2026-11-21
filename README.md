@@ -149,6 +149,7 @@ Access the panel in three steps:
 - **🔍 Detailed view** — current price, leader (with profile link), and end date.
 - **🏁 Finish immediately** — instantly close any active auction.
 - **🔄 Restart** — re-post a finished auction with a new end date.
+- **🚫 Bans** — banned users can't place bids or submit auctions. Ban the winner or seller from a finished auction's card, ban anyone by Telegram User ID, unban from the ban list, and confirm or decline users' ban requests: a seller can request a ban of their lot's winner and a winner of the seller, with an explanation, from `/my` and `/won`.
 - **⚙️ Settings**
   - *Main* — Channel ID, Contact Nickname, OpenAI API Key, Language, Currency, Timezone, and Continuous Minutes.
   - *Auction template* — header, footer, and labels (Min Bid, Bid Step, End Date).
