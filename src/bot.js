@@ -30,6 +30,10 @@ if (dbCurrency) {
 
 const bot = new TelegramBot(BOT_TOKEN, { polling: true });
 
+// Every feature module adds its own callback_query/message listener, which is
+// past Node's default of 10 and only triggers a spurious leak warning.
+bot.setMaxListeners(30);
+
 // Get and set bot username
 bot.getMe().then((me) => {
     setBotUsername(me.username);
