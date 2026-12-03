@@ -1,7 +1,7 @@
 import { addYears, isBefore, parse, setYear } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import { t, getCurrency } from '../services/i18n.js';
-import { buildAuctionText, stripStatusTags } from './utils.js';
+import { buildAuctionText, sanitizeHtml, stripStatusTags } from './utils.js';
 import { q } from '../services/db.js';
 
 /**
@@ -31,27 +31,48 @@ export function reconstructAuctionText(fullText, newData) {
     const footer = q.getSetting.get('AUCTION_FOOTER')?.value || t('parse.defaults.footer');
     const priceLabel = t('bid.price_label') || 'Ціна';
 
-    // 1. Strip header and footer if they exist to isolate the content.
-    // Status hashtags are re-added by buildAuctionText, so drop the ones the live
-    // post carries first — otherwise they survive into the description and the
-    // rebuilt post ends up with a second tag below the header.
-    let content = stripStatusTags(fullText);
-    if (header && content.startsWith(header)) {
-        content = content.substring(header.length).trim();
+    const labels = [minBidLabel, bidStepLabel, endDateLabel, typeLabel, priceLabel];
+    const isTechLine = line => {
+        const trimmed = line.trim().toLowerCase();
+        return !!trimmed && labels.some(label => trimmed.startsWith(label.toLowerCase()));
+    };
+
+    // 1. Strip header and footer to isolate the content.
+    // The post may have gone out before an admin edited AUCTION_HEADER/FOOTER, so
+    // the current settings can't be relied on to match what the post carries.
+    // The header line is the one tagged with the status hashtag (see
+    // buildAuctionText); fall back to the settings for untagged posts.
+    let content = fullText || '';
+    const tags = [t('parse.status.active'), t('parse.status.finished')];
+    const tagIdx = Math.max(...tags.map(tag => content.indexOf(tag)));
+    if (tagIdx !== -1) {
+        const nl = content.indexOf('\n', tagIdx);
+        content = nl === -1 ? '' : content.substring(nl);
     }
-    if (footer && content.endsWith(footer)) {
-        content = content.substring(0, content.length - footer.length).trim();
+    // Status hashtags are re-added by buildAuctionText, so drop any the live
+    // post still carries — otherwise they survive into the description and the
+    // rebuilt post ends up with a second tag below the header.
+    content = stripStatusTags(content);
+    for (const h of [header, sanitizeHtml(header)]) {
+        if (h && content.startsWith(h)) {
+            content = content.substring(h.length).trim();
+            break;
+        }
     }
 
-    // 2. Remove technical lines (min bid, step, end date, auction type, price) from the end
-    const labels = [minBidLabel, bidStepLabel, endDateLabel, typeLabel, priceLabel];
-    const lines = content.split('\n');
-    const filteredLines = lines.filter(line => {
-        const trimmed = line.trim();
-        if (!trimmed) return true;
-        // Check if line starts with any of the labels (case-insensitive)
-        return !labels.some(label => trimmed.toLowerCase().startsWith(label.toLowerCase()));
-    });
+    // The footer is everything after the technical lines (min bid, step, end
+    // date, auction type), whatever footer text the post was published with.
+    let lines = content.split('\n');
+    const lastTech = lines.findLastIndex(isTechLine);
+    if (lastTech !== -1) {
+        lines = lines.slice(0, lastTech + 1);
+    } else {
+        const f = [footer, sanitizeHtml(footer)].find(f => f && content.endsWith(f));
+        if (f) lines = content.substring(0, content.length - f.length).trim().split('\n');
+    }
+
+    // 2. Remove technical lines (min bid, step, end date, auction type, price)
+    const filteredLines = lines.filter(line => !isTechLine(line));
 
     const description = filteredLines.join('\n').trim();
 
