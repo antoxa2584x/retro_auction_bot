@@ -18,6 +18,7 @@ import {attachAuctionKeyboard} from '../../utils/publish.js';
 import {formatInTimeZone} from 'date-fns-tz';
 import {addDays, parse, set} from 'date-fns';
 import {scheduleClose} from '../../services/scheduler.js';
+import {notifyNewAuction} from '../../services/alerts.js';
 import {getCurrency, getLocale, t} from '../../services/i18n.js';
 import {sendAdminPanel} from './manage.js';
 import {calculateImageHash, generateAuctionDetails} from '../../services/openai.js';
@@ -438,6 +439,8 @@ export function registerPostHandlers(bot) {
                 }
 
                 scheduleClose(bot, channelId, sentMsg.message_id, sessionData.end_at);
+                // Detached: alerting followers must not hold up the admin.
+                notifyNewAuction(bot, channelId, sentMsg.message_id);
 
                 postSessions.delete(from.id);
                 await bot.editMessageText(t('admin.post_success'), {

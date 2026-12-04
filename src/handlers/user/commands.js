@@ -19,6 +19,9 @@ import { registerUserPostHandlers, handleUserPostInput, beginUserPost } from './
 import { registerSupportHandlers, handleSupportInput } from './support.js';
 import { registerBanRequestHandlers, handleBanRequestInput } from './ban.js';
 import { isBanned } from '../../services/bans.js';
+import { registerPrefsHandlers, handleAlertsInput } from './prefs.js';
+import { registerRatingHandlers, handleRatingInput, sellerRatingLine } from './ratings.js';
+import { registerSecondChanceHandlers } from './secondChance.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -150,7 +153,40 @@ function formatCreatedAuctionCaption(a) {
         caption += `\n${t('bid.winner_label')}: ${winnerLink}`;
     }
 
+    caption += '\n\n' + formatLotStats(a);
+
     return truncateCaption(caption);
+}
+
+/**
+ * How a lot did, for its seller: bids, bidders, watchers and, once sold, the
+ * final price against the start price.
+ */
+function formatLotStats(a) {
+    const { bids, watchers } = q.getAuctionStats.get({ chat_id: a.chat_id, message_id: a.message_id });
+    let text = t('stats.lot', { bids, bidders: a.participants_count || 0, watchers });
+    if (a.status === 'finished' && a.leader_id && a.min_bid > 0) {
+        const uplift = Math.round((a.current_price - a.min_bid) / a.min_bid * 100);
+        text += '\n' + t('stats.uplift', { start: a.min_bid, final: a.current_price, percent: uplift });
+    }
+    return text;
+}
+
+/**
+ * Totals over everything the user posted, for the /my summary button.
+ */
+function formatSellerSummary(userId) {
+    const s = q.getSellerSummary.get({ id: userId });
+    const uplift = s.start_total > 0 ? Math.round((s.revenue - s.start_total) / s.start_total * 100) : 0;
+    return t('stats.summary', {
+        total: s.total,
+        active: s.active,
+        sold: s.sold,
+        unsold: s.unsold,
+        revenue: s.revenue,
+        bids: s.bids,
+        percent: uplift
+    });
 }
 
 export function registerUserCommands(bot) {
@@ -169,6 +205,14 @@ export function registerUserCommands(bot) {
 
         const banRequestHandled = await handleBanRequestInput(bot, msg);
         if (banRequestHandled) return;
+
+        // Optional, short-lived prompts go last so they never take a message
+        // meant for one of the flows above.
+        const ratingHandled = await handleRatingInput(bot, msg);
+        if (ratingHandled) return;
+
+        const alertsHandled = await handleAlertsInput(bot, msg);
+        if (alertsHandled) return;
     });
     bot.onText(/^\/start(?:\s+(.+))?$/, async (msg, match) => {
         const payload = match[1];
@@ -211,7 +255,7 @@ export function registerUserCommands(bot) {
                 const messageText = t('bid.confirm_text', {
                     title: row.full_text || row.title,
                     price: newPrice
-                });
+                }) + sellerRatingLine(row);
                 const replyMarkup = confirmBidKb(targetChatId, targetMessageId, newPrice);
                 if (row.photo_id) {
                     await bot.sendPhoto(chatId, row.photo_id, {
@@ -413,6 +457,11 @@ export function registerUserCommands(bot) {
             }
             return;
         }
+        if (data === 'created_summary') {
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            await bot.sendMessage(chatId, formatSellerSummary(userId), { parse_mode: 'HTML' });
+            return;
+        }
         if (data === 'menu_won' || data === 'menu_my' || data === 'menu_watchlist' || data === 'menu_created') {
             await bot.answerCallbackQuery(query.id).catch(() => {});
             let auctions, noItemsKey, prefix, formatter;
@@ -578,6 +627,9 @@ export function registerUserCommands(bot) {
     });
     registerSupportHandlers(bot);
     registerBanRequestHandlers(bot);
+    registerPrefsHandlers(bot);
+    registerRatingHandlers(bot);
+    registerSecondChanceHandlers(bot);
     bot.onText(/^\/won$/, async (msg) => {
         const userId = msg.from.id;
         const chatId = msg.chat.id;

@@ -3,6 +3,8 @@ import {t, getCurrency} from '../services/i18n.js';
 import { q } from '../services/db.js';
 import { adminContactLabel, adminContactValue } from './utils.js';
 import { getBanTarget, isBanned, isAdminUser } from '../services/bans.js';
+import { getRatingTarget } from '../services/ratings.js';
+import { canOfferSecondChance, hasOtherBidder } from '../services/secondChance.js';
 
 /**
  * Creates the main auction keyboard for the channel post.
@@ -89,6 +91,8 @@ export function makeUserMenuKb() {
         [{text: t('bid.kb.menu_my'), callback_data: 'menu_my'}],
         [{text: t('bid.kb.menu_watchlist'), callback_data: 'menu_watchlist'}],
         [{text: t('bid.kb.menu_created'), callback_data: 'menu_created'}],
+        [{text: t('alerts.kb.menu'), callback_data: 'menu_alerts'}],
+        [{text: t('prefs.kb.menu'), callback_data: 'menu_prefs'}],
         [{text: t('admin.kb.support'), callback_data: 'support_contact'}]
     ];
 
@@ -371,11 +375,32 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
         }]);
     }
 
+    // The seller can hand a lot whose winner didn't follow through to the next
+    // bidder in line.
+    if (prefix === 'created' && auction && canOfferSecondChance(auction, auction.creator_id) && hasOtherBidder(auction)) {
+        buttons.push([{
+            text: t('second_chance.kb.offer'),
+            callback_data: `sc_ask:${auction.chat_id}:${auction.message_id}`
+        }]);
+    }
+
     // The seller can report the winner of their lot and the winner the seller.
     // In these lists the viewer is the seller ('created') or the winner ('won').
     if (auction && (prefix === 'created' || prefix === 'won')) {
         const role = prefix === 'created' ? 'winner' : 'owner';
         const viewerId = prefix === 'created' ? auction.creator_id : auction.leader_id;
+
+        // ...and rate them, the same pairing as the ban request below.
+        const ratingTarget = getRatingTarget(auction, viewerId);
+        if (ratingTarget) {
+            const given = q.getRating.get(auction.chat_id, auction.message_id, viewerId, ratingTarget.rateeId);
+            const label = ratingTarget.role === 'buyer' ? 'rating.kb.rate_buyer' : 'rating.kb.rate_seller';
+            buttons.push([{
+                text: given ? `${t(label)} (${given.score > 0 ? '👍' : '👎'})` : t(label),
+                callback_data: `rate:${auction.chat_id}:${auction.message_id}`
+            }]);
+        }
+
         const targetId = getBanTarget(auction, viewerId, role);
         if (targetId && !isBanned(targetId)) {
             buttons.push([{
@@ -392,6 +417,10 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
         row.push({text: `${index + 1} / ${total}`, callback_data: 'undefined'});
         row.push({text: t('admin.kb.next'), callback_data: `${prefix}_next:${index}`});
         buttons.push(row);
+    }
+
+    if (prefix === 'created') {
+        buttons.push([{text: t('stats.kb.summary'), callback_data: 'created_summary'}]);
     }
 
     return {inline_keyboard: buttons};
@@ -992,6 +1021,14 @@ export function makeAdminAuctionActionKb(chatId, messageId, status, auction = nu
         callback_data: `adm_undo_bid:${chatId}:${messageId}`,
         style: 'danger'
     }]);
+
+    // Hand a lot whose winner didn't follow through to the next bidder.
+    if (auction && status === 'finished' && auction.leader_id && hasOtherBidder(auction)) {
+        buttons.push([{
+            text: t('second_chance.kb.offer'),
+            callback_data: `sc_ask:${chatId}:${messageId}`
+        }]);
+    }
 
     // Ban / unban the winner and the seller of a finished lot. Admins can't be
     // banned, so a lot an admin posted only offers the winner.

@@ -9,7 +9,7 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![SQLite](https://img.shields.io/badge/SQLite-better--sqlite3-003B57?logo=sqlite&logoColor=white)](https://github.com/WiseLibs/better-sqlite3)
 [![Telegram](https://img.shields.io/badge/Telegram-Bot%20API-26A5E4?logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
-![Version](https://img.shields.io/badge/version-2.0.5-blue)
+![Version](https://img.shields.io/badge/version-2.1.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **🌐 Language:** **English** · [Українська](README.uk.md)
@@ -44,7 +44,8 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 | 🏷️ **Live status hashtag** | Header is tagged `#active` while open and flips to `#finished` on close. |
 | 🌍 **Bilingual** | Full Ukrainian & English UI, switchable from the admin panel. |
 | 🤖 **AI generation** | Generate titles & descriptions from a photo with OpenAI. |
-| 🔔 **Smart notifications** | Outbid alerts, custom reminders, and auto 30-min warnings. |
+| 🔔 **Smart notifications** | Outbid alerts, custom reminders, auto 30-min warnings, new lot alerts, and quiet hours. |
+| ⭐ **Ratings & second chance** | Buyers and sellers rate each other; lots a winner drops go to the next bidder. |
 | 📝 **User submissions** | Users propose lots; admins review, edit, and approve. |
 | 🖼 **Photo watermark** | Stamp your own PNG onto the main photo of every auction you post. |
 | 💬 **Support chat** | Users write to the admins from the bot; admins reply from their DMs. |
@@ -81,7 +82,12 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 - **Automatic winner contact** — winners get the admin's contact and a link back to the post.
 - **User-submitted auctions** — submit lots via the bot with per-user limits, an optional rules-confirmation step, and a global on/off toggle.
 - **Restart requests** — a seller can ask to re-run a finished lot from `/my` with a new start price, step and duration; an admin approves or rejects it.
-- **Contact admin** — a support chat in the bot: users send a message (with photos, text as the caption) and any admin can reply.
+- **Contact admin** — a support chat in the bot (`/support` or the menu): users send a message (with photos, text as the caption) and any admin can reply.
+- **New lot alerts** — `/alerts`: follow categories and title keywords and get a message as soon as a matching lot goes up.
+- **Notification settings** — `/notifications`: turn outbid alerts, the 30-minute warning, new lot alerts and broadcasts on or off, and set quiet hours (22–08, 23–08 or 00–09). During quiet hours messages wait until morning (outbids on the same lot collapse into the latest one, and ones about lots that ended are dropped); the 30-minute warning is skipped.
+- **Seller stats** — every card in `/my` shows bids, bidders, watchers and the final price against the start price; a Summary button totals all your lots.
+- **Ratings** — after a finished lot the winner rates the seller and the seller rates the winner (👍/👎 with an optional comment) from `/won` and `/my`. The seller's rating is shown on the bid confirmation, and admins see ratings on auction cards and pending submissions.
+- **Second-chance offers** — if a winner doesn't complete the deal, the seller (from `/my`) or an admin (from the auction card) offers the lot to the next-highest bidder at their own bid. They have 24 hours to accept and, if they do, become the winner.
 
 </details>
 
@@ -130,6 +136,9 @@ flowchart LR
 | `/my` | Auctions you posted — active and finished. |
 | `/bids` | Active auctions you have bid on (leading or outbid). |
 | `/won` | Auctions you have won. |
+| `/alerts` | New lot alerts by category and keyword. |
+| `/notifications` | Notification settings and quiet hours. |
+| `/support` | Write to the admins. |
 | `/about` | Bot information and current version. |
 
 ### 🔐 Admin
@@ -270,13 +279,17 @@ src/
 │  ├─ i18n.js           # UK/EN internationalization
 │  ├─ bans.js           # User bans
 │  ├─ categories.js     # Admin-defined lot categories
+│  ├─ alerts.js         # New lot alerts by category & keyword
+│  ├─ prefs.js          # Notification settings & quiet hours
+│  ├─ ratings.js        # Buyer/seller ratings
+│  ├─ secondChance.js   # Second-chance offers to the next bidder
 │  ├─ visibility.js     # Bidder profile-visibility check
 │  ├─ watermark.js      # Watermark storage & photo compositing
 │  ├─ openai.js         # AI title/description generation
 │  └─ logger.js         # Structured daily log files
 ├─ handlers/
 │  ├─ channelPost.js    # Processes new auctions from the channel
-│  ├─ user/             # /start, /menu, /my, /bids, /won, bidding, info, support, bans
+│  ├─ user/             # /start, /menu, /my, /bids, /won, /alerts, /notifications, /support, bidding, ratings, second chance, bans
 │  └─ admin/            # Panel, auth, settings, posting wizard, bans, support, broadcast
 ├─ locales/             # Translations (uk.json, en.json)
 └─ utils/               # Shared helpers & keyboards

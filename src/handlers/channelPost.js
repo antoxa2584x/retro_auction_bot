@@ -3,6 +3,7 @@ import {q} from '../services/db.js';
 import {makeKb} from '../utils/keyboards.js';
 import {parsePost} from '../utils/parse.js';
 import {scheduleClose} from '../services/scheduler.js';
+import {notifyNewAuction} from '../services/alerts.js';
 import {verifyAuctionStored} from '../services/diagnostics.js';
 import { t } from '../services/i18n.js';
 
@@ -82,6 +83,8 @@ export function registerChannelPostHandler(bot) {
         await attachKbToMedia(bot, post, finalKb);
 
         scheduleClose(bot, post.chat.id, post.message_id, end);
+        // Detached: alerting followers must not hold up the update loop.
+        notifyNewAuction(bot, post.chat.id, post.message_id);
     });
 }
 

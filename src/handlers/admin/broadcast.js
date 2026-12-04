@@ -2,6 +2,7 @@ import { q } from '../../services/db.js';
 import { makeAdminBroadcastConfirmKb } from '../../utils/keyboards.js';
 import { t } from '../../services/i18n.js';
 import { truncateCaption } from '../../utils/utils.js';
+import { deliver } from '../../services/prefs.js';
 
 export const broadcastSessions = new Map();
 
@@ -50,16 +51,13 @@ export function registerBroadcastHandlers(bot) {
 
             const statusMsg = await bot.sendMessage(chatId, t('admin.broadcast_sending', { count: users.length }), { parse_mode: 'HTML' }).catch(() => null);
 
-            const sendOne = async (userId) => {
-                if (session.photo_id) {
-                    await bot.sendPhoto(userId, session.photo_id, {
-                        caption: truncateCaption(session.text),
-                        parse_mode: 'HTML'
-                    });
-                } else {
-                    await bot.sendMessage(userId, session.text, { parse_mode: 'HTML' });
-                }
-            };
+            // Goes through the user's notification settings: skipped for
+            // those who turned broadcasts off, held until morning for those in
+            // their quiet hours. Both still count as handled, not failed.
+            const sendOne = (userId) => deliver(bot, userId, 'broadcast', {
+                text: session.text,
+                photoId: session.photo_id || undefined
+            });
 
             // Send in bounded-concurrency chunks to stay under Telegram's ~30 msg/s
             // global limit. On a 429 we honour retry_after and retry the user once;

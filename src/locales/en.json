@@ -5,7 +5,10 @@
     "bids": "My bids",
     "won": "Won auctions",
     "about": "About the bot",
-    "admin_panel": "Admin panel"
+    "admin_panel": "Admin panel",
+    "alerts": "New lot alerts",
+    "notifications": "Notification settings",
+    "support": "Contact admin"
   },
   "common": {
     "cancel": "Cancel",
@@ -305,7 +308,6 @@
     "attachments_error": "❌ Could not load the attachments.",
     "no_attachments": "No attachments on this message.",
     "kb_show_photos": "📎 Show attachments ({{count}})"
-
   },
   "user": {
     "rules_title": "📜 <b>Rules Confirmation</b>",
@@ -322,8 +324,8 @@
     "no_username_alert": "Set a username (@nickname) in Telegram to place bids.",
     "no_username_text": "🔒 <b>You have no username</b>\n\nTo place bids, the seller must be able to contact you once the auction ends.\n\nSet a public username in Telegram: <b>Settings → Username</b>.\n\nAfter that, place your bid again.",
     "confirm_text": "You are about to bid on the auction:\n\n{{title}}\n\nBid amount: <b>{{price}} {{cur}}</b>",
-    "welcome": "Hi! I am an auction bot. You can bid in the channel.\n\nCommands:\n/menu - User menu (won, active, watchlist)\n/my - Auctions I posted\n/bids - Auctions I am bidding on\n/won - My won auctions\n/about - About the bot",
-    "about_text": "🎯 <b>Retro Auction Bot</b> — smart auctions inside Telegram\nVersion: v{{version}}\n\nRuns auctions in your Telegram channel: every lot gets bid buttons, the post updates live, and the auction closes on schedule with the winner announced.\n\n⚡ <b>For bidders:</b>\n• One-tap bidding with confirmation, or enter your own amount\n• Anti-sniping: late bids extend the auction\n• Outbid and win notifications, with a quick re-bid button\n• Reminders before the end (1–12 h) and a 30-minute warning\n• Submit your own lots and request a restart of finished ones\n• Contact the admins right from the bot\n• /my, /bids and /won to track your auctions\n• Ukrainian & English\n\n🛠 <b>Admin tools:</b>\n• Step-by-step posting wizard with AI-generated titles and descriptions\n• Review queue for user lots and restart requests\n• Categories, custom currency, templates and photo watermark\n• Finish, restart, or remove the last bid on any auction\n• User bans, support replies and broadcasts\n\n🔗 <b>GitHub:</b> https://github.com/antoxa2584x/retro_auction_bot\n\n🔨 Perfect for Telegram channels that want fast, clean, and automated auction workflows.",
+    "welcome": "Hi! I am an auction bot. You can bid in the channel.\n\nCommands:\n/menu - User menu (won, active, watchlist)\n/my - Auctions I posted\n/bids - Auctions I am bidding on\n/won - My won auctions\n/alerts - New lot alerts\n/notifications - Notification settings\n/support - Contact admin\n/about - About the bot",
+    "about_text": "🎯 <b>Retro Auction Bot</b> — smart auctions inside Telegram\nVersion: v{{version}}\n\nRuns auctions in your Telegram channel: every lot gets bid buttons, the post updates live, and the auction closes on schedule with the winner announced.\n\n⚡ <b>For bidders:</b>\n• One-tap bidding with confirmation, or enter your own amount\n• Anti-sniping: late bids extend the auction\n• Outbid and win notifications, with a quick re-bid button\n• Reminders before the end (1–12 h) and a 30-minute warning\n• Alerts when a new lot appears in a category or matches your keywords\n• Notification settings with quiet hours\n• Buyer and seller ratings after each deal\n• Submit your own lots and request a restart of finished ones, with stats on how they did\n• Contact the admins right from the bot\n• /my, /bids and /won to track your auctions\n• Ukrainian & English\n\n🛠 <b>Admin tools:</b>\n• Step-by-step posting wizard with AI-generated titles and descriptions\n• Review queue for user lots and restart requests\n• Categories, custom currency, templates and photo watermark\n• Finish, restart, or remove the last bid on any auction\n• Second-chance offers to the next bidder when a winner drops out\n• User bans, support replies and broadcasts\n\n🔗 <b>GitHub:</b> https://github.com/antoxa2584x/retro_auction_bot\n\n🔨 Perfect for Telegram channels that want fast, clean, and automated auction workflows.",
     "my_active_header": "<b>Your active auctions:</b>",
     "watchlist_header": "<b>Your watch list:</b>",
     "no_my_active": "You haven't participated in any active auctions yet.",
@@ -471,6 +473,98 @@
       "fixed_note": "the auction closes exactly at the time above, bids do not extend it",
       "continuous": "with extension",
       "continuous_note": "every bid in the last {{min}} min extends the auction by another {{min}} min"
+    }
+  },
+  "prefs": {
+    "header": "⚙️ <b>Notification settings</b>\n\nTurn off what you don't need. Winning a lot, support replies and the reminders you set on a lot yourself always arrive.\n\n🌙 <b>Quiet hours:</b> {{quiet}}\nDuring quiet hours outbid alerts, new-lot alerts and broadcasts wait until morning, and the 30-minute warning is skipped.",
+    "quiet_off": "off",
+    "quiet_set": "Quiet hours: {{window}}",
+    "quiet_cleared": "Quiet hours turned off",
+    "kb": {
+      "outbid": "Outbid alerts",
+      "reminders": "30-minute warning",
+      "alerts": "New lot alerts",
+      "broadcasts": "News from the admins",
+      "quiet_off": "🔔 No quiet hours",
+      "alerts_setup": "🔎 Set up new lot alerts",
+      "menu": "⚙️ Notification settings"
+    }
+  },
+  "alerts": {
+    "header": "🔎 <b>New lot alerts</b>\n\nTap a category to follow it, or add keywords: you'll get a message as soon as a matching lot goes up.",
+    "disabled_warning": "⚠️ New lot alerts are turned off in your notification settings.",
+    "keywords_line": "🔤 Keywords: {{keywords}}",
+    "no_keywords": "🔤 No keywords yet.",
+    "keyword_prompt": "Send a word or phrase to look for in lot titles ({{min}}–{{max}} characters), e.g. <code>gameboy</code>.",
+    "keyword_invalid": "A keyword must be {{min}}–{{max}} characters long. Try again.",
+    "keyword_limit": "You can follow up to {{max}} keywords. Remove one first.",
+    "new_lot": "🆕 <b>New lot</b> {{reason}}\n\n<a href=\"{{link}}\">{{title}}</a>\nStart price: <b>{{price}} {{cur}}</b>",
+    "reason_category": "in <b>{{category}}</b>",
+    "reason_keyword": "matching «<b>{{keyword}}</b>»",
+    "kb": {
+      "open_lot": "📄 Open lot",
+      "bid": "💰 Bid {{price}} {{cur}}",
+      "add_keyword": "➕ Add keyword",
+      "settings": "⚙️ Notification settings",
+      "menu": "🔎 New lot alerts"
+    }
+  },
+  "rating": {
+    "none": "no ratings yet",
+    "summary": "👍 {{up}} · 👎 {{down}}",
+    "seller_line": "⭐ Seller rating: {{summary}}",
+    "not_allowed": "You can't rate this lot.",
+    "prompt_buyer": "How did the deal go with the buyer of <a href=\"{{link}}\">\"{{title}}\"</a>?",
+    "prompt_seller": "How did the deal go with the seller of <a href=\"{{link}}\">\"{{title}}\"</a>?",
+    "prompt_existing": "Your current rating: {{score}}. Rating again replaces it.",
+    "saved_alert": "Rating saved",
+    "comment_prompt": "Thanks! Add a short comment if you like (up to {{max}} characters), or tap Skip.",
+    "comment_empty": "Send the comment as text, or tap Skip.",
+    "comment_too_long": "The comment is too long — keep it under {{max}} characters.",
+    "thanks": "✅ Thanks for your rating!",
+    "received_as_buyer": "⭐ The seller of <a href=\"{{link}}\">\"{{title}}\"</a> rated you {{score}}",
+    "received_as_seller": "⭐ The buyer of <a href=\"{{link}}\">\"{{title}}\"</a> rated you {{score}}",
+    "comment_line": "💬 <i>{{comment}}</i>",
+    "your_rating": "Your rating: {{summary}}",
+    "admin_leader_line": "⭐ Leader/winner rating: {{summary}}",
+    "admin_seller_line": "⭐ Seller rating: {{summary}}",
+    "admin_user_line": "⭐ Rating: {{summary}}",
+    "kb": {
+      "rate_buyer": "⭐ Rate the buyer",
+      "rate_seller": "⭐ Rate the seller"
+    }
+  },
+  "second_chance": {
+    "not_allowed": "Only the seller or an admin can do this, once the lot has finished with a winner.",
+    "already_pending": "An offer for this lot is already waiting for an answer.",
+    "no_runner_up": "There is no other bidder to offer this lot to.",
+    "confirm": "🥈 <b>Second-chance offer</b>\n\nLot: <a href=\"{{link}}\">\"{{title}}\"</a>\nCurrent winner: {{winner}}\n\nOffer it to {{runner_up}} at their bid of <b>{{amount}} {{cur}}</b>? They have {{hours}} hours to accept. If they do, they become the winner instead.",
+    "changed": "The bids on this lot changed. Open it again to see who is next.",
+    "offer": "🥈 <b>Second chance!</b>\n\nThe winner of <a href=\"{{link}}\">\"{{title}}\"</a> didn't complete the deal. Would you like to buy it for your bid of <b>{{amount}} {{cur}}</b>?\n\nThe offer is open until {{until}}.",
+    "unreachable": "⚠️ {{user}} can't be reached by the bot, so the offer was not sent.",
+    "sent": "✅ Offer sent to {{user}}. It is open until {{until}}; you'll be told how it goes.",
+    "gone": "This offer is no longer available.",
+    "expired": "This offer has expired.",
+    "accepted": "✅ You accepted the offer.",
+    "previous_winner_notify": "ℹ️ The lot <a href=\"{{link}}\">\"{{title}}\"</a> was passed to another bidder because the deal wasn't completed.",
+    "accepted_notify": "🥈 {{user}} accepted the second-chance offer for <a href=\"{{link}}\">\"{{title}}\"</a> at <b>{{amount}} {{cur}}</b> and is now the winner.",
+    "declined": "You declined the offer.",
+    "declined_notify": "🥈 {{user}} declined the offer for <a href=\"{{link}}\">\"{{title}}\"</a>.",
+    "expired_notify": "🥈 {{user}} didn't answer the offer for <a href=\"{{link}}\">\"{{title}}\"</a> in time.",
+    "kb": {
+      "offer": "🥈 Offer to the next bidder",
+      "send": "✅ Send offer",
+      "accept": "✅ Buy for {{amount}} {{cur}}",
+      "decline": "❌ No, thanks",
+      "offer_next": "🥈 Offer to the next bidder"
+    }
+  },
+  "stats": {
+    "lot": "📊 Bids: <b>{{bids}}</b> · Bidders: <b>{{bidders}}</b> · Watching: <b>{{watchers}}</b>",
+    "uplift": "📈 {{start}} → <b>{{final}} {{cur}}</b> ({{percent}}%)",
+    "summary": "📊 <b>Your lots</b>\n\nPosted: <b>{{total}}</b> (active: {{active}})\nSold: <b>{{sold}}</b> · Unsold: {{unsold}}\nTotal sold for: <b>{{revenue}} {{cur}}</b>\nAbove start price: <b>{{percent}}%</b>\nBids received: <b>{{bids}}</b>",
+    "kb": {
+      "summary": "📊 Summary"
     }
   }
 }

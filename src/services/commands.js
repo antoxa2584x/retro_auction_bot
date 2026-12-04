@@ -21,6 +21,9 @@ function commonCommands() {
         { command: 'my', description: t('commands.my') },
         { command: 'bids', description: t('commands.bids') },
         { command: 'won', description: t('commands.won') },
+        { command: 'alerts', description: t('commands.alerts') },
+        { command: 'notifications', description: t('commands.notifications') },
+        { command: 'support', description: t('commands.support') },
         { command: 'about', description: t('commands.about') }
     ];
 }

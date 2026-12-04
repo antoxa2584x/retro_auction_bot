@@ -1,6 +1,9 @@
 import Database from 'better-sqlite3';
 
 export const db = new Database('auction.sqlite3');
+
+/** The on/off columns of user_prefs, one per kind of optional notification. */
+export const PREF_COLUMNS = ['outbid', 'reminders', 'alerts', 'broadcasts'];
 db.pragma('journal_mode = WAL');
 
 db.exec(`
@@ -181,6 +184,85 @@ db.exec(`
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         handled_at DATETIME
     );
+
+    -- Per-user notification preferences. A user with no row gets every
+    -- notification and no quiet hours (see services/prefs.js).
+    CREATE TABLE IF NOT EXISTS user_prefs
+    (
+        user_id INTEGER PRIMARY KEY,
+        outbid INTEGER DEFAULT 1,
+        reminders INTEGER DEFAULT 1, -- the automatic 30-minute warning
+        alerts INTEGER DEFAULT 1, -- new-lot alerts (category / keyword)
+        broadcasts INTEGER DEFAULT 1,
+        quiet_start INTEGER, -- hour 0-23 in the bot's timezone; NULL = no quiet hours
+        quiet_end INTEGER
+    );
+
+    -- Notifications held back by a user's quiet hours, sent once they end.
+    -- dedupe_key lets a newer message replace an older one about the same thing
+    -- (e.g. several outbids on one lot overnight collapse into the last one).
+    CREATE TABLE IF NOT EXISTS deferred_messages
+    (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        dedupe_key TEXT,
+        text TEXT NOT NULL,
+        photo_id TEXT,
+        reply_markup TEXT, -- JSON
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_deferred_user ON deferred_messages (user_id, id);
+
+    -- New-lot alerts: a user is told about every new lot in a category they
+    -- follow, or whose title contains one of their keywords. Categories are
+    -- stored by name, so one the admin later renames simply stops matching.
+    CREATE TABLE IF NOT EXISTS alert_categories
+    (
+        user_id INTEGER,
+        category TEXT,
+        PRIMARY KEY (user_id, category)
+    );
+    CREATE TABLE IF NOT EXISTS alert_keywords
+    (
+        user_id INTEGER,
+        keyword TEXT, -- stored lower-cased
+        PRIMARY KEY (user_id, keyword)
+    );
+
+    -- Buyer and seller rating each other after a finished lot. One rating per
+    -- rater and ratee per lot; rating again replaces it. The ratee is part of
+    -- the key because a lot can change winner (second-chance offer): the seller
+    -- rates the winner who dropped out and the one who took over separately.
+    CREATE TABLE IF NOT EXISTS ratings
+    (
+        chat_id INTEGER,
+        message_id INTEGER,
+        rater_id INTEGER,
+        ratee_id INTEGER,
+        score INTEGER NOT NULL, -- 1 or -1
+        comment TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (chat_id, message_id, rater_id, ratee_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ratings_ratee ON ratings (ratee_id);
+
+    -- Second-chance offers: a finished lot whose winner didn't follow through is
+    -- offered to the next-highest bidder at their own last bid.
+    CREATE TABLE IF NOT EXISTS second_chance_offers
+    (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id INTEGER,
+        message_id INTEGER,
+        previous_winner_id INTEGER,
+        offered_to INTEGER,
+        amount INTEGER,
+        offered_by INTEGER,
+        status TEXT DEFAULT 'pending', -- pending, accepted, declined, expired
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        handled_at DATETIME
+    );
+    CREATE INDEX IF NOT EXISTS idx_second_chance_auction ON second_chance_offers (chat_id, message_id);
 
     -- Covering index for the hot bid-path queries (getLastBid, getNewLeader,
     -- checkBidExists, selectBidsForInfo, getBidders) which all filter by
@@ -1045,6 +1127,170 @@ export const q = {
     UPDATE support_messages
     SET admin_reply = ?, reply_photo_ids = ?, status = 'closed', replied_at = CURRENT_TIMESTAMP
     WHERE id = ? AND status = 'open'
+  `),
+
+  // Seller stats (/my)
+  /**
+   * Bid and watcher counts of one auction, for the seller's /my card.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getAuctionStats: db.prepare(`
+    SELECT (SELECT COUNT(*) FROM bids WHERE chat_id = @chat_id AND message_id = @message_id) AS bids,
+           (SELECT COUNT(*) FROM notifications WHERE chat_id = @chat_id AND message_id = @message_id) AS watchers
+  `),
+  /**
+   * Totals over everything a user has posted, for the /my summary.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getSellerSummary: db.prepare(`
+    SELECT COUNT(*) AS total,
+           COALESCE(SUM(status = 'active'), 0) AS active,
+           COALESCE(SUM(status = 'finished' AND leader_id IS NOT NULL), 0) AS sold,
+           COALESCE(SUM(status = 'finished' AND leader_id IS NULL), 0) AS unsold,
+           COALESCE(SUM(CASE WHEN status = 'finished' AND leader_id IS NOT NULL THEN current_price END), 0) AS revenue,
+           COALESCE(SUM(CASE WHEN status = 'finished' AND leader_id IS NOT NULL THEN min_bid END), 0) AS start_total,
+           (SELECT COUNT(*) FROM bids b JOIN auctions a2
+               ON a2.chat_id = b.chat_id AND a2.message_id = b.message_id
+             WHERE a2.creator_id = @id) AS bids
+      FROM auctions
+     WHERE creator_id = @id
+  `),
+
+  // Notification preferences (see services/prefs.js)
+  getUserPrefs: db.prepare(`SELECT * FROM user_prefs WHERE user_id = ?`),
+  ensureUserPrefs: db.prepare(`INSERT OR IGNORE INTO user_prefs (user_id) VALUES (?)`),
+  /**
+   * Flips one on/off preference. The column name is whitelisted by the caller
+   * (PREF_KINDS in services/prefs.js), never taken from callback data as is.
+   */
+  togglePref: Object.fromEntries(PREF_COLUMNS.map(col => [
+    col, db.prepare(`UPDATE user_prefs SET ${col} = 1 - COALESCE(${col}, 1) WHERE user_id = ?`)
+  ])),
+  setQuietHours: db.prepare(`UPDATE user_prefs SET quiet_start = ?, quiet_end = ? WHERE user_id = ?`),
+
+  // Deferred (quiet-hours) messages
+  insertDeferred: db.prepare(`
+    INSERT INTO deferred_messages (user_id, kind, dedupe_key, text, photo_id, reply_markup)
+    VALUES (@user_id, @kind, @dedupe_key, @text, @photo_id, @reply_markup)
+  `),
+  deleteDeferredByKey: db.prepare(`DELETE FROM deferred_messages WHERE user_id = ? AND dedupe_key = ?`),
+  /**
+   * Keeps only a user's newest `limit` held messages, so a long night of
+   * alerts can't pile up without bound.
+   */
+  trimDeferred: db.prepare(`
+    DELETE FROM deferred_messages
+     WHERE user_id = @user_id
+       AND id NOT IN (SELECT id FROM deferred_messages WHERE user_id = @user_id ORDER BY id DESC LIMIT @limit)
+  `),
+  getDeferredUsers: db.prepare(`SELECT DISTINCT user_id FROM deferred_messages`),
+  getDeferredForUser: db.prepare(`SELECT * FROM deferred_messages WHERE user_id = ? ORDER BY id ASC`),
+  deleteDeferred: db.prepare(`DELETE FROM deferred_messages WHERE id = ?`),
+
+  // New-lot alerts
+  getAlertCategories: db.prepare(`SELECT category FROM alert_categories WHERE user_id = ?`),
+  addAlertCategory: db.prepare(`INSERT OR IGNORE INTO alert_categories (user_id, category) VALUES (?, ?)`),
+  removeAlertCategory: db.prepare(`DELETE FROM alert_categories WHERE user_id = ? AND category = ?`),
+  getCategorySubscribers: db.prepare(`SELECT user_id FROM alert_categories WHERE category = ?`),
+  getAlertKeywords: db.prepare(`SELECT keyword FROM alert_keywords WHERE user_id = ? ORDER BY keyword`),
+  addAlertKeyword: db.prepare(`INSERT OR IGNORE INTO alert_keywords (user_id, keyword) VALUES (?, ?)`),
+  removeAlertKeyword: db.prepare(`DELETE FROM alert_keywords WHERE user_id = ? AND keyword = ?`),
+  countAlertKeywords: db.prepare(`SELECT COUNT(*) AS count FROM alert_keywords WHERE user_id = ?`),
+  getAllAlertKeywords: db.prepare(`SELECT user_id, keyword FROM alert_keywords`),
+
+  // Ratings
+  getRating: db.prepare(`SELECT * FROM ratings WHERE chat_id = ? AND message_id = ? AND rater_id = ? AND ratee_id = ?`),
+  /**
+   * Saves a rating, replacing the rater's earlier one of the same user for the same lot. A new
+   * score clears the old comment: it was written about the old score.
+   */
+  upsertRating: db.prepare(`
+    INSERT INTO ratings (chat_id, message_id, rater_id, ratee_id, score)
+    VALUES (@chat_id, @message_id, @rater_id, @ratee_id, @score)
+    ON CONFLICT(chat_id, message_id, rater_id, ratee_id) DO UPDATE SET
+      score = excluded.score, comment = NULL, created_at = CURRENT_TIMESTAMP
+  `),
+  setRatingComment: db.prepare(`UPDATE ratings SET comment = ? WHERE chat_id = ? AND message_id = ? AND rater_id = ? AND ratee_id = ?`),
+  getRatingSummary: db.prepare(`
+    SELECT COALESCE(SUM(score > 0), 0) AS up, COALESCE(SUM(score < 0), 0) AS down
+      FROM ratings WHERE ratee_id = ?
+  `),
+  getRecentRatingComments: db.prepare(`
+    SELECT score, comment, created_at FROM ratings
+     WHERE ratee_id = ? AND comment IS NOT NULL
+     ORDER BY created_at DESC LIMIT ?
+  `),
+
+  // Second-chance offers
+  /**
+   * Every bidder's best bid on a lot, highest first — the runner-up search
+   * walks this list.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getBestBidsByUser: db.prepare(`
+    SELECT b.user_id, MAX(b.amount) AS amount, p.username, p.first_name, p.last_name
+      FROM bids b
+      LEFT JOIN participants p
+        ON p.chat_id = b.chat_id AND p.message_id = b.message_id AND p.user_id = b.user_id
+     WHERE b.chat_id = ? AND b.message_id = ?
+     GROUP BY b.user_id
+     ORDER BY amount DESC
+  `),
+  /**
+   * Everyone a lot was already offered to, and every winner it was taken from,
+   * so a runner-up search never comes back to either.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getOfferParties: db.prepare(`
+    SELECT offered_to AS user_id FROM second_chance_offers WHERE chat_id = @chat_id AND message_id = @message_id
+    UNION
+    SELECT previous_winner_id FROM second_chance_offers WHERE chat_id = @chat_id AND message_id = @message_id
+  `),
+  getPendingOfferFor: db.prepare(`
+    SELECT * FROM second_chance_offers
+     WHERE chat_id = ? AND message_id = ? AND status = 'pending'
+     ORDER BY id DESC LIMIT 1
+  `),
+  getOffer: db.prepare(`SELECT * FROM second_chance_offers WHERE id = ?`),
+  getAllPendingOffers: db.prepare(`SELECT * FROM second_chance_offers WHERE status = 'pending'`),
+  /**
+   * Whether a lot changed winner through an accepted offer. The bids table
+   * knows nothing of that, so undoing a bid on such a lot is refused.
+   * @type {import('better-sqlite3').Statement}
+   */
+  hasAcceptedOffer: db.prepare(`SELECT 1 FROM second_chance_offers WHERE chat_id = ? AND message_id = ? AND status = 'accepted' LIMIT 1`),
+  /**
+   * Whether anyone but the given users bid on a lot — the cheap check behind
+   * showing the second-chance button; the full runner-up search runs on tap.
+   * @type {import('better-sqlite3').Statement}
+   */
+  hasOtherBidder: db.prepare(`
+    SELECT 1 FROM bids
+     WHERE chat_id = @chat_id AND message_id = @message_id
+       AND user_id NOT IN (@leader_id, COALESCE(@creator_id, -1))
+     LIMIT 1
+  `),
+  insertOffer: db.prepare(`
+    INSERT INTO second_chance_offers (chat_id, message_id, previous_winner_id, offered_to, amount, offered_by)
+    VALUES (@chat_id, @message_id, @previous_winner_id, @offered_to, @amount, @offered_by)
+  `),
+  /**
+   * Settles a pending offer. `changes === 0` means it was already settled (a
+   * double tap, or the offer expired in the meantime).
+   */
+  settleOffer: db.prepare(`
+    UPDATE second_chance_offers SET status = ?, handled_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND status = 'pending'
+  `),
+  /**
+   * Hands a finished lot to a new winner. Only applies while the lot still has
+   * the winner the offer was made against, so a lot that changed hands since
+   * (another offer, an undone bid) is left alone.
+   */
+  transferWinner: db.prepare(`
+    UPDATE auctions SET leader_id = @leader_id, leader_name = @leader_name, current_price = @price
+     WHERE chat_id = @chat_id AND message_id = @message_id
+       AND status = 'finished' AND leader_id = @previous_winner_id
   `)
 };
 
@@ -1058,6 +1304,12 @@ export const undoLastBidTransaction = db.transaction((chat_id, message_id) => {
 
     const lastBid = q.getLastBid.get(chat_id, message_id);
     if (!lastBid) return { success: false, reason: 'no_bids' };
+
+    // A second-chance handover made someone the winner who may not hold the top
+    // bid; recomputing the leader from the bids would quietly undo it.
+    if (auction.status === 'finished' && q.hasAcceptedOffer.get(chat_id, message_id)) {
+        return { success: false, reason: 'second_chance' };
+    }
 
     // 1. Delete the last bid
     q.deleteBidByRowId.run(lastBid.rid);

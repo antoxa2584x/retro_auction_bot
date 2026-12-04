@@ -11,24 +11,37 @@ const MAX_SUPPORT_PHOTOS = 10;
 const ALBUM_DEBOUNCE_MS = 800;
 
 /**
+ * Starts a support message: the next text or photos the user sends go to the admins.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} chatId - The user's private chat.
+ */
+async function beginSupport(bot, chatId) {
+    supportSessions.set(chatId, { photo_ids: [], text: '' });
+    await bot.sendMessage(chatId, t('support.welcome'), {
+        parse_mode: 'HTML',
+        reply_markup: {
+            inline_keyboard: [[{ text: t('common.cancel'), callback_data: 'support_cancel' }]]
+        }
+    });
+}
+
+/**
  * Registers support-related handlers.
  * 
  * @param {TelegramBot} bot - Telegram bot instance.
  */
 export function registerSupportHandlers(bot) {
+    // /support from the command menu opens the same chat as the /menu button.
+    bot.onText(/^\/support$/, async (msg) => {
+        if (msg.chat.type !== 'private') return;
+        await beginSupport(bot, msg.chat.id);
+    });
+
     bot.on('callback_query', async (query) => {
         if (query.data === 'support_contact') {
             await bot.answerCallbackQuery(query.id).catch(() => {});
-            
-            const chatId = query.message.chat.id;
-            supportSessions.set(chatId, { photo_ids: [], text: '' });
-            
-            await bot.sendMessage(chatId, t('support.welcome'), {
-                parse_mode: 'HTML',
-                reply_markup: {
-                    inline_keyboard: [[{ text: t('common.cancel'), callback_data: 'support_cancel' }]]
-                }
-            });
+            await beginSupport(bot, query.message.chat.id);
         }
 
         if (query.data === 'support_cancel') {

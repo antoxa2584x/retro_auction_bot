@@ -4,6 +4,7 @@ import { makeEmptyFinishKb, winnerKeyboard } from '../utils/keyboards.js';
 import { getContactNickname, CHANNEL_USERNAME } from "../config/env.js";
 import { getAuctionLink, escapeHtml, formatUserLink, formatContactLink, truncateCaption, setStatusTag, userHref } from '../utils/utils.js';
 import { t, getCurrency } from './i18n.js';
+import { deliver } from './prefs.js';
 
 /**
  * A one-button keyboard opening a user's profile, for users we only know by id.
@@ -238,7 +239,7 @@ export async function sendReminder(bot, chat_id, message_id) {
     const CHUNK = 25;
     for (let i = 0; i < bidders.length; i += CHUNK) {
         await Promise.allSettled(bidders.slice(i, i + CHUNK).map(bidder =>
-            bot.sendMessage(bidder.user_id, reminderText, { parse_mode: 'HTML' })
+            deliver(bot, bidder.user_id, 'reminder', { text: reminderText })
                 .catch(err => console.error(`Failed to send reminder to ${bidder.user_id}:`, err.message))
         ));
         if (i + CHUNK < bidders.length) {
@@ -545,6 +546,30 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
     // Got through without a 429: drop the attempt counter so a later close of
     // this auction (after a restart) starts from a clean budget.
     if (!rateLimited) closeRetries.delete(retryKey);
+}
+
+/**
+ * Puts the winner banner back on a finished lot's post after its winner
+ * changed (a second-chance offer was accepted), dropping the profile link when
+ * the new winner's privacy settings forbid it.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {Object} row - The auction row, with the new winner.
+ */
+export async function refreshWinnerKeyboard(bot, row) {
+    const opts = { chat_id: row.chat_id, message_id: row.message_id };
+    const edit = (withLink) => bot.editMessageReplyMarkup(
+        winnerKeyboard(row.leader_id, row.leader_name, row.current_price, withLink), opts);
+    try {
+        await edit(true).catch(err => {
+            if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) return edit(false);
+            throw err;
+        });
+    } catch (err) {
+        if (!err.message.includes('message is not modified')) {
+            console.error(`Failed to update winner keyboard for auction ${row.chat_id}:${row.message_id}:`, err.message);
+        }
+    }
 }
 
 /**

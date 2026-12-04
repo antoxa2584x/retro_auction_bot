@@ -35,7 +35,9 @@ import {
 } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { attachAuctionKeyboard } from '../../utils/publish.js';
-import { isBanned } from '../../services/bans.js';
+import { isBanned, isAdminUser } from '../../services/bans.js';
+import { formatRatingSummary, formatRecentComments } from '../../services/ratings.js';
+import { notifyNewAuction } from '../../services/alerts.js';
 import { reconstructAuctionText } from '../../utils/parse.js';
 
 function isAdmin(userId) {
@@ -108,7 +110,16 @@ export async function sendAdminAuctionView(bot, chatId, messageId, targetChatId,
     const currentBidText = q.getSetting.get('AUCTION_CURRENT_BID_TEXT')?.value || t('bid.current_bid_label');
     const priceLabel = a.leader_id ? currentBidText : t('admin.auction_min_bid_text').replace(/^(🔸|💰)\s*/, '');
 
+    // Ratings of the people on the lot: whoever is leading or won, and a seller
+    // who isn't an admin.
+    const ratingLines = [];
+    if (a.leader_id) ratingLines.push(t('rating.admin_leader_line', { summary: formatRatingSummary(a.leader_id) }));
+    if (a.creator_id && !isAdminUser(a.creator_id)) {
+        ratingLines.push(t('rating.admin_seller_line', { summary: formatRatingSummary(a.creator_id) }));
+    }
+
     const text = t('admin.panel_header') + '\n\n' +
+        (ratingLines.length ? ratingLines.join('\n') + '\n\n' : '') +
         t('admin.auction_details', {
             title: a.title,
             chat_id: targetChatId,
@@ -377,6 +388,8 @@ export function registerManageHandlers(bot) {
                 restartOk = true;
 
                 scheduleClose(bot, targetChatId, newMsg.message_id, newEnd);
+                // Detached: alerting followers must not hold up the admin.
+                notifyNewAuction(bot, targetChatId, newMsg.message_id);
 
                 const successDate = formatInTimeZone(newEnd, TZ, 'dd.MM.yyyy HH:mm');
                 await reportRestartOutcome(bot, message, t('admin.post_restart_approved', { title: a.title, date: successDate }));
@@ -497,8 +510,14 @@ export function registerManageHandlers(bot) {
             const userContact = formatUserLinkById(p.user_id);
             let headerText = t('admin.pending_auction_view_header', { contact: userContact });
             if (p.category) headerText += '\n' + t('admin.category_line', { category: escapeHtml(p.category) });
+            // How the submitter has done as a seller and a buyer so far. After
+            // the lot itself: a 1024-character caption is cut from the end, and
+            // the lot is what the admin is reviewing.
+            let ratingText = t('rating.admin_user_line', { summary: formatRatingSummary(p.user_id) });
+            const comments = formatRecentComments(p.user_id);
+            if (comments) ratingText += '\n' + comments;
 
-            const text = headerText + '\n\n' + buildAuctionText(p, true, false);
+            const text = headerText + '\n\n' + buildAuctionText(p, true, false) + '\n\n' + ratingText;
 
             const photoIds = p.photo_ids ? p.photo_ids.split(',') : [];
             if (photoIds.length > 0) {
@@ -664,6 +683,8 @@ export function registerManageHandlers(bot) {
                 }
 
                 scheduleClose(bot, channelId, sentMsg.message_id, new Date(p.end_at));
+                // Detached: alerting followers must not hold up the admin.
+                notifyNewAuction(bot, channelId, sentMsg.message_id);
 
                 await bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_alert_approved') }).catch(() => {});
                 await bot.sendMessage(p.user_id, t('admin.pending_auction_approved')).catch(() => {});
@@ -1030,6 +1051,8 @@ export function registerManageHandlers(bot) {
                 restartOk = true;
 
                 scheduleClose(bot, targetChatId, newMsg.message_id, newEnd);
+                // Detached: alerting followers must not hold up the admin.
+                notifyNewAuction(bot, targetChatId, newMsg.message_id);
 
                 // Already restarted at this point — never let the confirmation itself
                 // fail the whole thing and tell the admin to try again.
@@ -1100,7 +1123,7 @@ export function registerManageHandlers(bot) {
             // the admin stays on the auction card and can remove the next bid
             // straight away instead of walking back down from the panel.
             if (!res.success) {
-                const errorKey = res.reason === 'no_bids' ? 'admin.undo_bid_no_bids' : 'bid.not_found';
+                const errorKey = { no_bids: 'admin.undo_bid_no_bids', second_chance: 'second_chance.undo_blocked' }[res.reason] || 'bid.not_found';
                 return bot.answerCallbackQuery(query.id, { text: stripHtml(t(errorKey)), show_alert: true }).catch(() => {});
             }
 

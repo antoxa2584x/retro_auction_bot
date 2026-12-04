@@ -4,6 +4,8 @@ import { scheduleClose, closeAuction } from "../../services/scheduler.js";
 import { logAuctionNotFound } from '../../services/diagnostics.js';
 import { isProfileVisible } from '../../services/visibility.js';
 import { isBanned } from '../../services/bans.js';
+import { deliver } from '../../services/prefs.js';
+import { sellerRatingLine } from './ratings.js';
 import { getAuctionLink, truncateCaption } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -85,7 +87,7 @@ export function registerBidHandlers(bot) {
                 const messageText = t('bid.confirm_text', {
                     title: auction.full_text || auction.title,
                     price: amount
-                });
+                }) + sellerRatingLine(auction);
                 const replyMarkup = confirmManualBidKb(targetChatId, targetMsgId, amount);
 
                 try {
@@ -225,9 +227,12 @@ export function registerBidHandlers(bot) {
                     });
                     const nextPrice = price + (res.auctionStep || 0);
                     const outbidKb = makeOutbidKb(target_chat_id, target_message_id, nextPrice);
-                    await bot.sendMessage(res.previousLeaderId, outbidText, { 
-                        parse_mode: 'HTML',
-                        reply_markup: outbidKb
+                    // Keyed by lot so a night of outbids held by quiet hours
+                    // arrives as just the latest one.
+                    await deliver(bot, res.previousLeaderId, 'outbid', {
+                        text: outbidText,
+                        replyMarkup: outbidKb,
+                        dedupeKey: `outbid:${target_chat_id}:${target_message_id}`
                     });
                 } catch (err) {
                     console.error(`Failed to notify previous leader ${res.previousLeaderId}:`, err.message);
