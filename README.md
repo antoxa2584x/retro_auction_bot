@@ -28,6 +28,7 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 - [Configuration](#-configuration)
 - [Creating an Auction](#-creating-an-auction)
 - [Photo Watermark](#-photo-watermark)
+- [Website API](#-website-api)
 - [Tech Stack](#-tech-stack)
 - [Project Layout](#-project-layout)
 - [Getting Started](#-getting-started)
@@ -46,6 +47,8 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 | 🔔 **Smart notifications** | Outbid alerts, custom reminders, and auto 30-min warnings. |
 | 📝 **User submissions** | Users propose lots; admins review, edit, and approve. |
 | 🖼 **Photo watermark** | Stamp your own PNG onto the main photo of every auction you post. |
+| 💬 **Support chat** | Users write to the admins from the bot; admins reply from their DMs. |
+| 🌐 **Website feed** | A read-only JSON API with active and sold lots and their photos, for your site. |
 | 🛡️ **OTP-secured panel** | Full auction & settings management behind one-time-password auth. |
 
 ---
@@ -56,11 +59,15 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 <summary><b>Bidding & auctions</b></summary>
 
 - **One-tap bidding with confirmation** — users are deep-linked from the channel to the bot's private chat to confirm, preventing accidental bids.
-- **Continuous auctions** — a bid placed near the deadline extends the end time (e.g. +5 min), preventing last-second sniping.
+- **Custom bid amount** — besides the next step, a bidder can type any whole amount at or above the minimum (spaces are fine: `1 500`); it is confirmed the same way.
+- **Reachable winners only** — a bid needs a Telegram @username and a profile that can be linked to (Forwarded Messages privacy not set to "Nobody"), so the seller can always contact the winner. Banned users can't bid.
+- **Continuous auctions** — a bid placed near the deadline extends the end time (e.g. +5 min), preventing last-second sniping. The new end time is written into the post.
+- **Consistent channel post** — post updates for one auction are applied in order and from the latest state, so quick back-to-back bids never leave an old price or end time showing.
 - **Quick outbid response** — outbid notifications include a "Quick Bid" button to re-raise in a single tap.
 - **Interactive Info button** — reveals recent bidders in a short alert, collapsing consecutive bids from the same user.
-- **Robust scheduled closing** — powered by `node-schedule`; restores jobs on restart and posts a winner (or "no bids") banner.
-- **Live status hashtag** — the post header is tagged `#active` (`#активний`) while bidding is open and automatically flipped to `#finished` (`#завершений`) when the auction closes, in the bot's language. Restarting a finished auction flips it back.
+- **Robust scheduled closing** — powered by `node-schedule`; restores jobs on restart, posts a winner (or "no bids") banner, and retries the post edits when Telegram rate-limits them. Winner and admin messages are sent exactly once.
+- **Live status hashtag** — the post header is tagged `#active` (`#активний`) while bidding is open and automatically flipped to `#finished` (`#завершений`) when the auction closes, in the bot's language. A restarted auction is published as a fresh post tagged `#active`.
+- **Categories** — an optional admin-defined list (e.g. Figures, Merch, Games); posting wizards ask for one, and the website can filter by it.
 
 </details>
 
@@ -73,6 +80,8 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 - **Portfolio & watchlist** — `/menu` shows active bids, history, and watched auctions.
 - **Automatic winner contact** — winners get the admin's contact and a link back to the post.
 - **User-submitted auctions** — submit lots via the bot with per-user limits, an optional rules-confirmation step, and a global on/off toggle.
+- **Restart requests** — a seller can ask to re-run a finished lot from `/my` with a new start price, step and duration; an admin approves or rejects it.
+- **Contact admin** — a support chat in the bot: users send a message (with photos, text as the caption) and any admin can reply.
 
 </details>
 
@@ -80,7 +89,7 @@ A lightweight Node.js bot that posts and manages auctions in your channel — ea
 <summary><b>Admin & customization</b></summary>
 
 - **Advanced admin panel** — OTP-authenticated private panel to manage auctions, submissions, and all settings.
-- **Auction posting wizard** — step-by-step creation (photo → title → price → step → end date → continuous → contact).
+- **Auction posting wizard** — step-by-step creation (photo → title → category → price → step → end date → continuous → contact).
 - **AI auction generation** — OpenAI (`gpt-4.1-mini`) turns an uploaded photo into a professional title and description.
 - **Customizable templates** — edit the post header, footer, and every field label from the bot.
 - **Custom currency** — any symbol or name (₴, $, €, BTC, …) used across all auctions.
@@ -105,7 +114,7 @@ flowchart LR
 1. **Auction is posted** to the channel — by an admin (wizard/manual) or a user whose submission was approved. For user submissions, a **rules confirmation** step can be required first. The bot listens to `channel_post`, parses the details, saves the auction, and attaches the **Bid** and **Info** buttons.
 2. **User taps "Bid"** and is redirected to the bot via a deep link (`/start bid_CHATID_MSGID`).
 3. **Confirmation in the bot** — the item's photo/text and required bid amount are shown; the user confirms.
-4. **Processing** — the bot validates the price, updates the database, refreshes the channel keyboard, and notifies the previous leader.
+4. **Processing** — the bot checks the bidder (not banned, has an @username, linkable profile), validates the price in a single database transaction, refreshes the channel post, and notifies the previous leader.
 5. **Auction end** — the scheduler triggers the closing sequence, flipping the header hashtag to `#finished`, updating the post with the winner, and notifying them privately.
 
 ---
@@ -143,17 +152,19 @@ Access the panel in three steps:
 <details>
 <summary><b>Panel capabilities</b></summary>
 
-- **⏳ Pending submissions** — review, edit, and approve user-submitted auctions.
-- **➕ Post new auction** — wizard: image → title & description (or **AI Generate**) → minimum bid → bid step → end date & time → continuous toggle → contact nickname.
-- **📋 Active / finished lists** — browse and manage all auctions by category.
+- **⏳ Pending submissions** — review, edit, and approve user-submitted auctions, or reject them with a ready-made reason (closed profile, rules, emojis, poor photos, missing disc photo, wrong category) that is explained to the user.
+- **➕ Post new auction** — wizard: image → title & description (or **AI Generate**) → category (when categories are set) → minimum bid → bid step → end date & time → continuous toggle → contact nickname. The post is labelled "Lot from admin — @you".
+- **📋 Active / finished lists** — browse and manage all auctions.
 - **🔍 Detailed view** — current price, leader (with profile link), and end date.
+- **🔙 Remove last bid** — undo the latest bid; the previous bidder becomes the leader again and the removed bidder is notified.
 - **🏁 Finish immediately** — instantly close any active auction.
-- **🔄 Restart** — re-post a finished auction with a new end date.
+- **🔄 Restart** — re-post a finished auction with a new end date. Users' restart requests wait in a restart queue.
+- **💬 Support** — user messages arrive in every admin's DMs with a reply button; the first reply wins, and the last 50 messages are kept in the history.
 - **🚫 Bans** — banned users can't place bids or submit auctions. Ban the winner or seller from a finished auction's card, ban anyone by Telegram User ID, unban from the ban list, and confirm or decline users' ban requests: a seller can request a ban of their lot's winner and a winner of the seller, with an explanation, from `/my` and `/won`.
 - **⚙️ Settings**
   - *Main* — Channel ID, Contact Nickname, OpenAI API Key, Language, Currency, Timezone, and Continuous Minutes.
-  - *Auction template* — header, footer, and labels (Min Bid, Bid Step, End Date).
-  - *Defaults* — default days & time for new auctions, Max Active Auctions per User, the Rules Link, and the User Auctions Posting toggle.
+  - *Auction template* — header, footer, and labels (Min Bid, Current Bid, Bid Step, End Date).
+  - *Defaults* — default days & time for new auctions, Max Active Auctions per User, the Rules Link, Categories, and the User Auctions Posting toggle.
   - *Watermark* — upload a PNG and choose its position, size, and opacity; it is stamped onto the main photo of auctions posted from the admin panel.
 - **👥 Admin management** — add or remove admins by Telegram User ID.
 - **📢 Broadcast** — message every user who has interacted with the bot.
@@ -164,13 +175,18 @@ Access the panel in three steps:
 
 ## ⚙️ Configuration
 
-Create a `.env` file with a single required variable:
+Create a `.env` file. Only the bot token is required:
 
 ```env
 BOT_TOKEN=your_bot_token   # Required
+OPENAI_API_KEY=sk-...      # Optional — used when no key is set in the admin panel
+WEB_PORT=3010              # Optional — website API port (default 3010)
+WEB_HOST=127.0.0.1         # Optional — website API address (default localhost only)
 ```
 
-Everything else — Channel ID, Timezone, Contact Nickname, OpenAI Key, Language, Currency, and post templates — is configured through the **Admin Panel** and stored in the database.
+Everything else — Channel ID, Timezone, Contact Nickname, OpenAI Key, Language, Currency, Categories, and post templates — is configured through the **Admin Panel** and stored in the database.
+
+Structured logs are written to `logs/bot-YYYY-MM-DD.log` and kept for 7 days.
 
 ---
 
@@ -178,7 +194,7 @@ Everything else — Channel ID, Timezone, Contact Nickname, OpenAI Key, Language
 
 Auctions are created **through the bot** — there's no need to format channel posts by hand:
 
-- **Admin wizard** — open the admin panel and choose **➕ Post New Auction**, then follow the steps (image → title & description → minimum bid → bid step → end date → continuous → contact). The bot publishes the auction to the channel with the **Bid** and **Info** buttons already attached.
+- **Admin wizard** — open the admin panel and choose **➕ Post New Auction**, then follow the steps (image → title & description → category → minimum bid → bid step → end date → continuous → contact). The bot publishes the auction to the channel with the **Bid** and **Info** buttons already attached.
 - **User submissions** — users submit lots via the bot; an admin reviews and approves them, and the bot publishes them the same way.
 
 > **Advanced / legacy:** the bot will also pick up a manually-typed channel post if it matches the configured label format (Auction Header, Min Bid, Bid Step, and End Date labels, all editable in the admin panel). This is only a fallback — the wizard is the recommended way to create auctions.
@@ -208,6 +224,23 @@ The PNG is stored in the database, so it travels with your `auction.sqlite3` bac
 
 ---
 
+## 🌐 Website API
+
+The bot runs a small read-only HTTP API for a public auctions page. It listens on `127.0.0.1:3010` by default (see [Configuration](#-configuration)); put a reverse proxy such as nginx in front of it to expose `/api/`. It only serves auctions from the configured channel and never exposes who is leading or who posted a lot — only whether an admin posted it.
+
+| Endpoint | Returns |
+|----------|---------|
+| `GET /api/auctions` | Active lots (price, step, end time, participants, category, links to the post and to bid), plus the channel link, categories and sold count. Cached 5 s. |
+| `GET /api/auctions/finished` | Sold lots, newest first. Query: `q` (search), `by=admin\|users`, `cat`, `sort=price`, `offset`, `limit` (max 60). |
+| `GET /api/auctions/item/:id` | One active or sold lot with the seller's description. |
+| `GET /api/auctions/index` | Every lot that has a page, for a sitemap. |
+| `GET /api/auctions/:id/photo` | Main photo, resized to 640 px. |
+| `GET /api/auctions/:id/photo/:n` | Photo `n` of the lot, resized to 1280 px (also at `/auction-photos/:id/:n.jpg`). |
+
+Photos are fetched from Telegram, re-encoded as JPEG and kept in an in-memory cache; at most 4 are processed at once. Lots that closed without a bid aren't served.
+
+---
+
 ## 🧰 Tech Stack
 
 | Dependency | Purpose |
@@ -217,7 +250,7 @@ The PNG is stored in the database, so it travels with your `auction.sqlite3` bac
 | **node-schedule** | Scheduled auction closing |
 | **date-fns** / **date-fns-tz** | Date & timezone handling |
 | **openai** | Optional AI title/description generation |
-| **sharp** | Image compositing for photo watermarks |
+| **sharp** | Watermark compositing and website photo resizing |
 | **dotenv** | Environment configuration |
 
 > Requires **Node.js 18+**.
@@ -232,13 +265,19 @@ src/
 ├─ config/env.js        # Environment variables & dynamic settings
 ├─ services/
 │  ├─ db.js             # SQLite schema & operations
+│  ├─ scheduler.js      # Auction closing & notifications
+│  ├─ web.js            # Read-only website API
 │  ├─ i18n.js           # UK/EN internationalization
+│  ├─ bans.js           # User bans
+│  ├─ categories.js     # Admin-defined lot categories
+│  ├─ visibility.js     # Bidder profile-visibility check
 │  ├─ watermark.js      # Watermark storage & photo compositing
-│  └─ scheduler.js      # Auction closing & notifications
+│  ├─ openai.js         # AI title/description generation
+│  └─ logger.js         # Structured daily log files
 ├─ handlers/
 │  ├─ channelPost.js    # Processes new auctions from the channel
-│  ├─ user/             # /start, /menu, /my, /bids, /won, bidding, info
-│  └─ admin/            # Panel, auth, settings, posting wizard
+│  ├─ user/             # /start, /menu, /my, /bids, /won, bidding, info, support, bans
+│  └─ admin/            # Panel, auth, settings, posting wizard, bans, support, broadcast
 ├─ locales/             # Translations (uk.json, en.json)
 └─ utils/               # Shared helpers & keyboards
 ```
