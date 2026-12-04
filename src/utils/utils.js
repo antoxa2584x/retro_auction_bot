@@ -370,8 +370,8 @@ export function setStatusTag(text, status) {
 /**
  * Constructs the auction post text based on the provided data and settings.
  *
- * @param {Object} data - Auction data (full_text, min_bid, step, end_at, user_id, is_continuous, continuous_minutes).
- * @param {boolean} includeUserLabel - Whether to include the subscriber label.
+ * @param {Object} data - Auction data (full_text, min_bid, step, end_at, user_id, admin_poster, is_continuous, continuous_minutes).
+ * @param {boolean} includeUserLabel - Whether to include the subscriber / admin label.
  * @param {boolean} includeSettings - Whether to wrap with header/footer from settings.
  * @param {'active'|'finished'} status - Status hashtag appended to the header (bot language).
  * @returns {string} Formatted auction text.
@@ -404,6 +404,8 @@ export function buildAuctionText(data, includeUserLabel = true, includeSettings 
         const user = formatPosterLink(data);
         const key = count >= 5 ? 'lot_from_verified_subscriber' : 'lot_from_subscriber';
         userLabel = t(`admin.kb.${key}`, { user }) + '\n\n';
+    } else if (includeUserLabel && data.admin_poster) {
+        userLabel = t('admin.kb.lot_from_admin', { user: formatPosterLink(data.admin_poster) }) + '\n\n';
     }
 
     let text = '';

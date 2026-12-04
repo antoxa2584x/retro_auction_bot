@@ -228,6 +228,7 @@
       "reject": "❌ Відхилити",
       "lot_from_subscriber": "Лот від {{user}}",
       "lot_from_verified_subscriber": "Лот від {{user}} (<b>перевірений</b>)",
+      "lot_from_admin": "Лот від адміна - {{user}}",
       "support": "Зворотній зв'язок",
       "reply": "Відповісти",
       "support_history": "📜 Історія звернень"

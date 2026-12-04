@@ -362,7 +362,10 @@ export function registerPostHandlers(bot) {
             // orphaned when a step after the send fails.
             let sentMsg = null;
             try {
-                const auctionPost = buildAuctionText(sessionData);
+                const auctionPost = buildAuctionText({
+                    ...sessionData,
+                    admin_poster: { user_id: from.id, username: from.username, first_name: from.first_name, last_name: from.last_name }
+                });
 
                 // The main photo of an admin-posted auction carries the watermark.
                 // Gallery photos and user-submitted auctions are left untouched.

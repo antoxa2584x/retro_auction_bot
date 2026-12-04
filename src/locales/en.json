@@ -228,6 +228,7 @@
       "reject": "❌ Reject",
       "lot_from_subscriber": "Lot from {{user}}",
       "lot_from_verified_subscriber": "Lot from {{user}} (<b>verified</b>)",
+      "lot_from_admin": "Lot from admin - {{user}}",
       "support": "Contact Admin",
       "reply": "Reply",
       "support_history": "📜 Support History"
