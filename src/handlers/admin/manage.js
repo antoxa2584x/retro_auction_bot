@@ -159,6 +159,69 @@ export async function showAdminList(bot, message, text, replyMarkup) {
 }
 
 /**
+ * Sends the pending-auctions queue as a fresh panel message — where the admin
+ * goes back to after settling a lot, so the next one is a tap away. The lot's
+ * card is already gone by then (cleanupReview), so there is nothing to edit.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} chatId - Admin's chat.
+ */
+async function sendPendingQueue(bot, chatId) {
+    const pending = q.getPendingAuctions.all();
+    const text = pending.length > 0 ? t('admin.pending_auctions_header') : t('admin.no_pending_auctions');
+    return bot.sendMessage(chatId, text, {
+        parse_mode: 'HTML',
+        reply_markup: makeAdminPendingKb(pending, q.getRestartRequests.all().length),
+        link_preview_options: { is_disabled: true }
+    });
+}
+
+/**
+ * Whether a restart request was opened from the panel's restart queue (its
+ * card has a back button to it) rather than from the DM sent to every admin.
+ *
+ * @param {Object} message - The message the callback came from.
+ * @returns {boolean}
+ */
+function isFromRestartQueue(message) {
+    return !!message.reply_markup?.inline_keyboard?.some(row =>
+        row.some(b => b.callback_data === 'adm_restart_queue'));
+}
+
+/**
+ * Shows the restart queue in place of the panel message, optionally with a
+ * line on what just happened above it.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {Object} message - The message the callback came from.
+ * @param {string} [notice] - HTML shown above the queue.
+ */
+async function showRestartQueue(bot, message, notice) {
+    const requests = q.getRestartRequests.all();
+    const text = requests.length > 0 ? t('admin.restart_queue_header') : t('admin.no_restart_requests');
+    return showAdminList(bot, message, notice ? `${notice}\n\n${text}` : text, makeAdminRestartQueueKb(requests));
+}
+
+/**
+ * Reports the outcome of a restart request: back in the restart queue when it
+ * was handled from the panel, otherwise by replacing the admin's DM.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {Object} message - The message the callback came from.
+ * @param {string} text - HTML outcome text.
+ */
+async function reportRestartOutcome(bot, message, text) {
+    if (isFromRestartQueue(message)) {
+        return showRestartQueue(bot, message, text).catch(e => console.error('Failed to show restart queue:', e.message));
+    }
+    return bot.editMessageText(text, {
+        chat_id: message.chat.id,
+        message_id: message.message_id,
+        parse_mode: 'HTML'
+    }).catch(() => {});
+}
+
+/**
  * Registers handlers for managing auctions in the admin panel.
  * 
  * @param {TelegramBot} bot - Telegram bot instance.
@@ -189,11 +252,7 @@ export function registerManageHandlers(bot) {
             // auction isn't posted to the channel twice.
             if (q.claimRestart.run(targetChatId, targetMsgId).changes === 0) {
                 await bot.answerCallbackQuery(query.id, { text: t('admin.restart_already_handled'), show_alert: true }).catch(() => {});
-                await bot.editMessageText(t('admin.restart_already_handled'), {
-                    chat_id: chatId,
-                    message_id: messageId,
-                    parse_mode: 'HTML'
-                }).catch(() => {});
+                await reportRestartOutcome(bot, message, t('admin.restart_already_handled'));
                 return;
             }
 
@@ -320,11 +379,7 @@ export function registerManageHandlers(bot) {
                 scheduleClose(bot, targetChatId, newMsg.message_id, newEnd);
 
                 const successDate = formatInTimeZone(newEnd, TZ, 'dd.MM.yyyy HH:mm');
-                await bot.editMessageText(t('admin.post_restart_approved', { title: a.title, date: successDate }), {
-                    chat_id: chatId,
-                    message_id: messageId,
-                    parse_mode: 'HTML'
-                }).catch(() => {});
+                await reportRestartOutcome(bot, message, t('admin.post_restart_approved', { title: a.title, date: successDate }));
 
                 await bot.sendMessage(targetUserId, t('admin.post_restart_approved', { title: a.title, date: successDate }), { parse_mode: 'HTML' }).catch(() => {});
             } catch (e) {
@@ -356,22 +411,14 @@ export function registerManageHandlers(bot) {
             // there is nothing left to reject.
             if (!a || q.claimRestart.run(targetChatId, targetMsgId).changes === 0) {
                 await bot.answerCallbackQuery(query.id, { text: t('admin.restart_already_handled'), show_alert: true }).catch(() => {});
-                await bot.editMessageText(t('admin.restart_already_handled'), {
-                    chat_id: chatId,
-                    message_id: messageId,
-                    parse_mode: 'HTML'
-                }).catch(() => {});
+                await reportRestartOutcome(bot, message, t('admin.restart_already_handled'));
                 return;
             }
 
             q.deleteRestartRequest.run(targetChatId, targetMsgId);
             await bot.answerCallbackQuery(query.id).catch(() => {});
 
-            await bot.editMessageText(t('admin.post_restart_rejected', { title: a.title }), {
-                chat_id: chatId,
-                message_id: messageId,
-                parse_mode: 'HTML'
-            }).catch(() => {});
+            await reportRestartOutcome(bot, message, t('admin.post_restart_rejected', { title: a.title }));
 
             await bot.sendMessage(targetUserId, t('admin.post_restart_rejected', { title: a.title }), { parse_mode: 'HTML' }).catch(() => {});
         }
@@ -408,11 +455,7 @@ export function registerManageHandlers(bot) {
             if (!isAdmin(from.id)) return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
             bot.answerCallbackQuery(query.id).catch(() => {});
 
-            const requests = q.getRestartRequests.all();
-            const text = requests.length > 0
-                ? t('admin.restart_queue_header')
-                : t('admin.no_restart_requests');
-            await showAdminList(bot, message, text, makeAdminRestartQueueKb(requests));
+            await showRestartQueue(bot, message);
         }
 
         if (data.startsWith('adm_rq_view:')) {
@@ -543,7 +586,7 @@ export function registerManageHandlers(bot) {
                 adminSessions.delete(from.id);
                 await bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_expired_alert', { end_at: endAt }), show_alert: true }).catch(() => {});
                 await bot.sendMessage(p.user_id, notification, { parse_mode: 'HTML' }).catch(() => {});
-                await sendAdminPanel(bot, chatId, false);
+                await sendPendingQueue(bot, chatId).catch(e => console.error('Failed to show pending queue:', e.message));
                 return;
             }
 
@@ -624,7 +667,7 @@ export function registerManageHandlers(bot) {
 
                 await bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_alert_approved') }).catch(() => {});
                 await bot.sendMessage(p.user_id, t('admin.pending_auction_approved')).catch(() => {});
-                await sendAdminPanel(bot, chatId, false);
+                await sendPendingQueue(bot, chatId).catch(e => console.error('Failed to show pending queue:', e.message));
             } catch (e) {
                 console.error(e);
                 // `posted` only covers the insert. If the send succeeded but the
@@ -694,7 +737,7 @@ export function registerManageHandlers(bot) {
             q.updatePendingAuctionStatus.run('rejected', id);
             await bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_alert_rejected') }).catch(() => {});
             await bot.sendMessage(p.user_id, t('admin.pending_auction_rejected'), { parse_mode: 'HTML' }).catch(() => {});
-            await sendAdminPanel(bot, chatId, false);
+            await sendPendingQueue(bot, chatId).catch(e => console.error('Failed to show pending queue:', e.message));
         }
 
         if (data.startsWith('adm_pen_reject_reason:')) {
@@ -726,7 +769,7 @@ export function registerManageHandlers(bot) {
             q.updatePendingAuctionStatus.run('rejected', id);
             await bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_alert_rejected') }).catch(() => {});
             await bot.sendMessage(p.user_id, notification, { parse_mode: 'HTML' }).catch(() => {});
-            await sendAdminPanel(bot, chatId, false);
+            await sendPendingQueue(bot, chatId).catch(e => console.error('Failed to show pending queue:', e.message));
         }
 
         if (data === 'adm_pen_reject_cancel') {
@@ -734,7 +777,7 @@ export function registerManageHandlers(bot) {
             await cleanupReview(bot, chatId, from.id);
             adminSessions.delete(from.id);
             bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_reject_cancelled') }).catch(() => {});
-            await sendAdminPanel(bot, chatId, false);
+            await sendPendingQueue(bot, chatId).catch(e => console.error('Failed to show pending queue:', e.message));
         }
 
         if (data.startsWith('adm_active')) {
