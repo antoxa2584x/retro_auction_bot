@@ -542,7 +542,8 @@ export const q = {
   /**
    * Active auctions for the public website list. Deliberately leaves out the
    * leader and creator: the page is open to anyone. Only whether an admin
-   * posted the lot is exposed, for the page's filter.
+   * posted the lot is exposed, for the page's filter. Takes the channel id:
+   * the lot pages and photos only serve that channel's auctions.
    * @type {import('better-sqlite3').Statement}
    */
   selectActiveForWeb: db.prepare(`
@@ -554,7 +555,7 @@ export const q = {
            -- an admin (same rule as isAdmin / getAllAdmins).
            (creator_id IS NULL OR creator_id IN (SELECT user_id FROM admins WHERE otp_code IS NULL)) AS by_admin
       FROM auctions
-     WHERE status='active'
+     WHERE status='active' AND chat_id=?
      ORDER BY end_at ASC, message_id DESC
   `),
 

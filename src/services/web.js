@@ -115,6 +115,31 @@ const photoCache = new Map(); // file_id -> Buffer (insertion order = LRU order)
 const photoInFlight = new Map(); // file_id -> Promise<Buffer>
 let channelUsername = null;
 
+/**
+ * Downloads + resizes running at once. A crawler walking every lot id would
+ * otherwise start one sharp job per request; the rest wait their turn.
+ */
+const PHOTO_CONCURRENCY = 4;
+let photoJobsRunning = 0;
+const photoJobWaiters = [];
+
+async function withPhotoSlot(fn) {
+    if (photoJobsRunning >= PHOTO_CONCURRENCY) {
+        // The finishing job hands its slot straight over (no decrement), so a
+        // new request can't slip in between and push past the limit.
+        await new Promise((resolve) => photoJobWaiters.push(resolve));
+    } else {
+        photoJobsRunning++;
+    }
+    try {
+        return await fn();
+    } finally {
+        const next = photoJobWaiters.shift();
+        if (next) next();
+        else photoJobsRunning--;
+    }
+}
+
 function postUrl(chatId, messageId) {
     return channelUsername
         ? `https://t.me/${channelUsername}/${messageId}`
@@ -162,8 +187,8 @@ function buildLot(id) {
 
 /** Every lot that has a page, for the site's sitemap: active ones, then sold. */
 function buildIndex() {
-    const active = q.selectActiveForWeb.all()
-        .filter((a) => a.chat_id === getChannelId())
+    const channelId = getChannelId();
+    const active = (channelId ? q.selectActiveForWeb.all(channelId) : [])
         .map((a) => ({
             id: a.message_id,
             title: cleanTitle(a.title),
@@ -240,7 +265,8 @@ function buildList() {
     const now = Date.now();
     if (listCache.body && now - listCache.at < LIST_TTL_MS) return listCache.body;
 
-    const auctions = q.selectActiveForWeb.all().map((a) => ({
+    const channelId = getChannelId();
+    const auctions = (channelId ? q.selectActiveForWeb.all(channelId) : []).map((a) => ({
         id: a.message_id,
         title: cleanTitle(a.title),
         path: lotPath(a.message_id, cleanTitle(a.title)),
@@ -284,7 +310,7 @@ async function fetchPhoto(bot, fileId, width = PHOTO_WIDTH) {
     }
     if (photoInFlight.has(key)) return photoInFlight.get(key);
 
-    const job = (async () => {
+    const job = withPhotoSlot(async () => {
         const link = await bot.getFileLink(fileId);
         const res = await fetch(link);
         if (!res.ok) throw new Error(`Telegram file fetch failed: ${res.status}`);
@@ -296,7 +322,7 @@ async function fetchPhoto(bot, fileId, width = PHOTO_WIDTH) {
         photoCache.set(key, out);
         if (photoCache.size > PHOTO_CACHE_MAX) photoCache.delete(photoCache.keys().next().value);
         return out;
-    })();
+    });
     photoInFlight.set(key, job);
     try {
         return await job;

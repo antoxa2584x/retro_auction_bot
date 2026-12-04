@@ -53,31 +53,33 @@ export function registerBidHandlers(bot) {
                     return bot.sendMessage(chatId, t('bid.error_invalid_amount')).catch(() => {});
                 }
                 const text = replyMsg.text.trim();
-                const amountText = text.replace(/[^0-9]/g, '');
-                const amount = Number(amountText);
                 const cur = getCurrency();
 
-                if (text.includes('.') || text.includes(',')) {
-                    return bot.sendMessage(chatId, t('bid.error_invalid_amount'));
+                // Digits only, spaces allowed as thousands separators ("1 500").
+                // Stripping every other character instead turned "1e5" into 15
+                // and "-500" into 500.
+                if (!/^\d[\d\s]*$/.test(text)) {
+                    return bot.sendMessage(chatId, t('bid.error_invalid_amount')).catch(() => {});
                 }
 
-                if (isNaN(amount) || amount <= 0 || amountText === '') {
-                    return bot.sendMessage(chatId, t('bid.error_invalid_amount'));
+                const amount = Number(text.replace(/\s/g, ''));
+                if (amount <= 0) {
+                    return bot.sendMessage(chatId, t('bid.error_invalid_amount')).catch(() => {});
                 }
 
                 if (amount > Number.MAX_SAFE_INTEGER) {
-                    return bot.sendMessage(chatId, t('bid.error_too_high'));
+                    return bot.sendMessage(chatId, t('bid.error_too_high')).catch(() => {});
                 }
 
                 const auction = q.getAuction.get(targetChatId, targetMsgId);
                 if (!auction) {
                     logAuctionNotFound('manual_bid_amount', targetChatId, targetMsgId, { user_id: replyMsg.from.id });
-                    return bot.sendMessage(chatId, t('bid.not_found'));
+                    return bot.sendMessage(chatId, t('bid.not_found')).catch(() => {});
                 }
 
                 const minBid = auction.leader_id ? auction.current_price + auction.step : auction.current_price;
                 if (amount < minBid) {
-                    return bot.sendMessage(chatId, t('bid.error_low_amount', { min: minBid, cur }));
+                    return bot.sendMessage(chatId, t('bid.error_low_amount', { min: minBid, cur })).catch(() => {});
                 }
 
                 const messageText = t('bid.confirm_text', {
@@ -86,17 +88,21 @@ export function registerBidHandlers(bot) {
                 });
                 const replyMarkup = confirmManualBidKb(targetChatId, targetMsgId, amount);
 
-                if (auction.photo_id) {
-                    await bot.sendPhoto(chatId, auction.photo_id, {
-                        caption: truncateCaption(messageText),
-                        parse_mode: 'HTML',
-                        reply_markup: replyMarkup
-                    });
-                } else {
-                    await bot.sendMessage(chatId, messageText, {
-                        parse_mode: 'HTML',
-                        reply_markup: replyMarkup
-                    });
+                try {
+                    if (auction.photo_id) {
+                        await bot.sendPhoto(chatId, auction.photo_id, {
+                            caption: truncateCaption(messageText),
+                            parse_mode: 'HTML',
+                            reply_markup: replyMarkup
+                        });
+                    } else {
+                        await bot.sendMessage(chatId, messageText, {
+                            parse_mode: 'HTML',
+                            reply_markup: replyMarkup
+                        });
+                    }
+                } catch (err) {
+                    console.error(`Failed to send manual bid confirmation to ${chatId}:`, err.message);
                 }
             });
             cleanupTimer = setTimeout(() => bot.removeReplyListener(replyListenerId), 10 * 60 * 1000);
@@ -228,86 +234,101 @@ export function registerBidHandlers(bot) {
                 }
             }
 
+            // The bid is already saved, so a failed edit of the user's own
+            // confirmation must not keep the channel post from being updated.
             const successText = t('bid.accepted_text', { price });
-            if (message.photo) {
-                await bot.editMessageCaption(successText, {
-                    chat_id: chatId,
-                    message_id: messageId,
-                    parse_mode: 'HTML'
-                });
-            } else {
-                await bot.editMessageText(successText, {
-                    chat_id: chatId,
-                    message_id: messageId,
-                    parse_mode: 'HTML'
-                });
-            }
+            const editOpts = { chat_id: chatId, message_id: messageId, parse_mode: 'HTML' };
+            await (message.photo
+                ? bot.editMessageCaption(successText, editOpts)
+                : bot.editMessageText(successText, editOpts)
+            ).catch(err => console.error(`Failed to edit bid confirmation for ${chatId}:`, err.message));
 
-            const kb = makeKb(target_chat_id, target_message_id, price, res.participantsCount);
-            // When the timer was extended we rewrite the whole post (text + markup)
-            // below in a single edit — so skip the standalone keyboard edit here to
-            // avoid a redundant second API round-trip on the same message.
-            if (!res.timeExtended) {
-                await bot.editMessageReplyMarkup(kb, {
-                    chat_id: target_chat_id,
-                    message_id: target_message_id
-                }).catch(async (err) => {
-                    if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
-                        // This can happen if makeKb is modified to include user links in buttons
-                        console.error(`Privacy restriction when updating keyboard for ${target_chat_id}:${target_message_id}`);
-                    } else if (!err.message.includes('message is not modified')) {
-                        console.error(`Failed to update keyboard for auction ${target_chat_id}:${target_message_id}:`, err.message);
-                    }
-                });
-            }
-
-            if (res.timeExtended) {
-                const auction = q.getAuction.get(target_chat_id, target_message_id);
-                if (auction) {
-                    const newEndDate = new Date(res.newEndAt);
-                    const formattedDate = formatInTimeZone(newEndDate, TZ, 'dd.MM.yyyy HH:mm');
-                    
-                    // Update the channel post text with new end date
-                    // We need to find the old date in the text and replace it.
-                    // The text format is usually based on the template.
-                    const endDateLabel = q.getSetting.get('AUCTION_END_DATE_TEXT')?.value || t('parse.defaults.end_date');
-                    const oldText = auction.full_text;
-                    
-                    // Find the line starting with the end date label
-                    const lines = oldText.split('\n');
-                    const newLines = lines.map(line => {
-                        if (line.includes(endDateLabel)) {
-                            return `${endDateLabel}: <b>${formattedDate}</b>`;
-                        }
-                        return line;
-                    });
-                    const newText = newLines.join('\n');
-                    
-                    try {
-                        if (auction.photo_id) {
-                            await bot.editMessageCaption(truncateCaption(newText), {
-                                chat_id: target_chat_id,
-                                message_id: target_message_id,
-                                parse_mode: 'HTML',
-                                reply_markup: kb
-                            });
-                        } else {
-                            await bot.editMessageText(newText, {
-                                chat_id: target_chat_id,
-                                message_id: target_message_id,
-                                parse_mode: 'HTML',
-                                reply_markup: kb
-                            });
-                        }
-                        
-                        // Save the updated text back to the DB so subsequent updates don't use the old text
-                        q.updateAuctionFullText.run(newText, target_chat_id, target_message_id);
-
-                    } catch (e) {
-                        console.error('Error updating extended auction post:', e.message);
-                    }
-                }
-            }
+            await queuePostEdit(target_chat_id, target_message_id,
+                () => refreshAuctionPost(bot, target_chat_id, target_message_id, res.timeExtended));
         }
     });
+}
+
+/**
+ * Channel-post edits in flight, keyed by `chat_id:message_id`.
+ *
+ * Two quick bids each edit the post without waiting for the other, and Telegram
+ * applies whichever edit arrives last — so the post could end up showing the
+ * lower bid's price or the earlier end time. Edits of one post run one at a
+ * time instead, and each builds from the row as it is when its turn comes.
+ *
+ * @type {Map<string, Promise<void>>}
+ */
+const postEditQueues = new Map();
+
+function queuePostEdit(chat_id, message_id, fn) {
+    const key = `${chat_id}:${message_id}`;
+    const next = (postEditQueues.get(key) || Promise.resolve())
+        .then(fn)
+        .catch(err => console.error(`Failed to update auction post ${key}:`, err.message));
+    postEditQueues.set(key, next);
+    next.then(() => {
+        if (postEditQueues.get(key) === next) postEditQueues.delete(key);
+    });
+    return next;
+}
+
+/**
+ * Brings the channel post in line with the auction row: the bid keyboard and,
+ * when a bid extended the auction, the end date in the text.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} chat_id - The chat ID where the auction is posted.
+ * @param {number} message_id - The message ID of the auction post.
+ * @param {boolean} timeExtended - Whether the bid moved the end time.
+ */
+async function refreshAuctionPost(bot, chat_id, message_id, timeExtended) {
+    const auction = q.getAuction.get(chat_id, message_id);
+    // A closed auction's post belongs to closeAuction (winner keyboard,
+    // finished tag) — a late edit from here would overwrite it.
+    if (!auction || auction.status !== 'active') return;
+
+    const kb = makeKb(chat_id, message_id, auction.current_price, auction.participants_count);
+
+    // Not extended: only the keyboard changes.
+    if (!timeExtended || !auction.full_text) {
+        await bot.editMessageReplyMarkup(kb, { chat_id, message_id }).catch((err) => {
+            if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
+                // This can happen if makeKb is modified to include user links in buttons
+                console.error(`Privacy restriction when updating keyboard for ${chat_id}:${message_id}`);
+            } else if (!err.message.includes('message is not modified')) {
+                console.error(`Failed to update keyboard for auction ${chat_id}:${message_id}:`, err.message);
+            }
+        });
+        return;
+    }
+
+    // Extended: rewrite the end date and the keyboard in one edit.
+    const formattedDate = formatInTimeZone(new Date(auction.end_at), TZ, 'dd.MM.yyyy HH:mm');
+    const endDateLabel = q.getSetting.get('AUCTION_END_DATE_TEXT')?.value || t('parse.defaults.end_date');
+    const newText = auction.full_text.split('\n').map(line => {
+        if (!line.includes(endDateLabel)) return line;
+        // Swap just the date so whatever surrounds it (an emoji before the
+        // label, the formatting) survives; rebuild the line only when the
+        // date can't be found in it.
+        const swapped = line.replace(/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}/, formattedDate);
+        return swapped !== line || line.includes(formattedDate)
+            ? swapped
+            : `${endDateLabel}: <b>${formattedDate}</b>`;
+    }).join('\n');
+
+    try {
+        const opts = { chat_id, message_id, parse_mode: 'HTML', reply_markup: kb };
+        if (auction.photo_id) {
+            await bot.editMessageCaption(truncateCaption(newText), opts);
+        } else {
+            await bot.editMessageText(newText, opts);
+        }
+        // Save the updated text back to the DB so subsequent updates don't use the old text
+        q.updateAuctionFullText.run(newText, chat_id, message_id);
+    } catch (e) {
+        if (!e.message.includes('message is not modified')) {
+            console.error('Error updating extended auction post:', e.message);
+        }
+    }
 }

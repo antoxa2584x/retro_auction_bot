@@ -78,8 +78,6 @@ export function scheduleClose(bot, chat_id, message_id, when) {
     schedule.scheduleJob(id, when, async () => closeAuction(bot, chat_id, message_id));
 
     // Schedule 30m reminder
-    const reminderId = `reminder:${chat_id}:${message_id}`;
-    schedule.cancelJob(reminderId);
     scheduleReminder(bot, chat_id, message_id, when);
 
     // Schedule custom notifications
@@ -115,9 +113,23 @@ export function cancelAuctionJobs(chat_id, message_id) {
 export function scheduleCustomNotifications(bot, chat_id, message_id, endAt) {
     const notifications = q.getAuctionNotifications.all(chat_id, message_id);
     for (const n of notifications) {
+        // An extension longer than the reminder's lead time pushes its fire
+        // time back into the future — don't send "N hours left" a second time.
+        if (sentNotifications.has(notifyKey(chat_id, message_id, n.user_id, n.hours))) continue;
         scheduleOneCustomNotification(bot, chat_id, message_id, n.user_id, n.hours, endAt);
     }
 }
+
+/**
+ * Custom notifications already delivered in this process, so rescheduling on
+ * an extension doesn't send them again. A reminder the user sets anew (even
+ * with the same hours) clears its entry.
+ *
+ * @type {Set<string>}
+ */
+const sentNotifications = new Set();
+
+const notifyKey = (chat_id, message_id, userId, hours) => `${chat_id}:${message_id}:${userId}:${hours}`;
 
 /**
  * Schedules a single custom notification.
@@ -132,6 +144,7 @@ export function scheduleCustomNotifications(bot, chat_id, message_id, endAt) {
 export function scheduleOneCustomNotification(bot, chat_id, message_id, userId, hours, endAt) {
     const id = `notify:${chat_id}:${message_id}:${userId}`;
     schedule.cancelJob(id);
+    sentNotifications.delete(notifyKey(chat_id, message_id, userId, hours));
 
     return _scheduleOneCustomNotification(bot, chat_id, message_id, userId, hours, endAt, id);
 }
@@ -171,6 +184,7 @@ function _scheduleOneCustomNotification(bot, chat_id, message_id, userId, hours,
                 cur
             });
 
+            sentNotifications.add(notifyKey(chat_id, message_id, userId, hours));
             try {
                 await bot.sendMessage(userId, text, { parse_mode: 'HTML' });
             } catch (err) {
@@ -244,6 +258,17 @@ export async function sendReminder(bot, chat_id, message_id) {
  * @type {Map<string, {timer: ?NodeJS.Timeout, attempts: number}>}
  */
 const closeRetries = new Map();
+
+/**
+ * Auctions whose closed keyboard Telegram has accepted in this process.
+ *
+ * Every bid on a finished lot calls closeAuction again; without this each of
+ * those spent a channel edit only to get "message is not modified" back. After
+ * a restart the set is empty, so the first close redoes the edit once.
+ *
+ * @type {Set<string>}
+ */
+const closedKeyboards = new Set();
 
 /** How many times a rate-limited close is retried before it is abandoned. */
 const MAX_CLOSE_RETRIES = 10;
@@ -325,6 +350,9 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
 
     if (row.status !== 'finished') {
         q.finish.run(chat_id, message_id);
+        // A post that was active again since its last close needs its closed
+        // keyboard put back.
+        closedKeyboards.delete(`${chat_id}:${message_id}`);
     }
 
     const freshRow = q.getAuction.get(chat_id, message_id);
@@ -332,6 +360,9 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
 
     const retryKey = `${chat_id}:${message_id}`;
     let rateLimited = false;
+    // Set once a DM has gone out, so a failure after that point doesn't hand
+    // the claim back and have the retry message the same people again.
+    let notifySent = false;
     // Claim the DMs on their own flag rather than gating them on the status.
     // The row is marked finished above, before any post edit runs, so a close
     // that dies on a rate-limited edit used to come back as "already finished"
@@ -342,6 +373,8 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
     // they go to different chats and are not what Telegram throttled. Only the
     // remaining post edit is left to the queued retry.
     let skipPostEdits = false;
+    const skipKeyboardEdit = () => skipPostEdits || closedKeyboards.has(retryKey);
+    const keyboardDone = () => closedKeyboards.add(retryKey);
 
     const rescheduleIfLimit = async (err) => {
         if (!isRateLimit(err)) return false;
@@ -404,21 +437,24 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
 
     if (freshRow.leader_id) {
         try {
-            if (!skipPostEdits) await bot.editMessageReplyMarkup(
+            if (!skipKeyboardEdit()) await bot.editMessageReplyMarkup(
                 winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price),
                 { chat_id: chat_id, message_id: message_id }
-            ).catch(async (err) => {
+            ).then(keyboardDone).catch(async (err) => {
                 if (await rescheduleIfLimit(err)) return;
                 if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
                     // Privacy settings prevent profile link, retry without it
                     await bot.editMessageReplyMarkup(
                         winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price, false),
                         { chat_id: chat_id, message_id: message_id }
-                    ).catch(async (e) => {
+                    ).then(keyboardDone).catch(async (e) => {
                         if (await rescheduleIfLimit(e)) return;
-                        console.error(`Failed to update winner keyboard (no-link) for auction ${chat_id}:${message_id}:`, e.message);
+                        if (e.message.includes('message is not modified')) keyboardDone();
+                        else console.error(`Failed to update winner keyboard (no-link) for auction ${chat_id}:${message_id}:`, e.message);
                     });
-                } else if (!err.message.includes('message is not modified')) {
+                } else if (err.message.includes('message is not modified')) {
+                    keyboardDone();
+                } else {
                     console.error(`Failed to update winner keyboard for auction ${chat_id}:${message_id}:`, err.message);
                 }
             });
@@ -434,6 +470,7 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                     price: freshRow.current_price,
                     admin_link: adminLink
                 });
+                notifySent = true;
                 try {
                     await sendWinnerNotification(bot, freshRow.leader_id, winnerText, nickname, freshRow.photo_id);
                 } catch (err) {
@@ -471,16 +508,18 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
         } catch (e) {
             console.error('Error closing auction with winner:', e.message);
             // Hand the claim back so the queued retry can still send the DMs.
-            if (shouldNotify) q.releaseCloseNotify.run(chat_id, message_id);
+            if (shouldNotify && !notifySent) q.releaseCloseNotify.run(chat_id, message_id);
         }
     } else {
         try {
-            if (!skipPostEdits) await bot.editMessageReplyMarkup(
+            if (!skipKeyboardEdit()) await bot.editMessageReplyMarkup(
                 makeEmptyFinishKb(),
                 { chat_id: chat_id, message_id: message_id }
-            ).catch(async (err) => {
+            ).then(keyboardDone).catch(async (err) => {
                 if (await rescheduleIfLimit(err)) return;
-                if (!err.message.includes('message is not modified')) {
+                if (err.message.includes('message is not modified')) {
+                    keyboardDone();
+                } else {
                     console.error(`Failed to update empty finish keyboard for auction ${chat_id}:${message_id}:`, err.message);
                 }
             });
@@ -491,6 +530,7 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                     link: auctionLink,
                     title: freshRow.title
                 });
+                notifySent = true;
                 await Promise.allSettled(admins.map(admin =>
                     bot.sendMessage(admin.user_id, adminNotifyText, { parse_mode: 'HTML' })
                         .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message))
@@ -498,7 +538,7 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
             }
         } catch (e) {
             console.error('Error closing auction without winner:', e.message);
-            if (shouldNotify) q.releaseCloseNotify.run(chat_id, message_id);
+            if (shouldNotify && !notifySent) q.releaseCloseNotify.run(chat_id, message_id);
         }
     }
 
