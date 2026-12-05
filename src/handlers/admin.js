@@ -1,12 +1,31 @@
 import { q } from '../services/db.js';
 import { registerAuthHandlers, handleOtpInput } from './admin/auth.js';
 import { registerSettingsHandlers, handleSettingsInput, userSessions } from './admin/settings.js';
-import { registerManageHandlers, sendAdminPanel } from './admin/manage.js';
-import { registerPostHandlers, handlePostInput } from './admin/post.js';
-import { registerBroadcastHandlers, handleBroadcastInput } from './admin/broadcast.js';
-import { registerAdminSupportHandlers, handleAdminSupportInput } from './admin/support.js';
-import { registerBanHandlers, handleAdminBanInput } from './admin/bans.js';
+import { registerManageHandlers, sendAdminPanel, isAwaitingRejectReason } from './admin/manage.js';
+import { registerPostHandlers, handlePostInput, postSessions } from './admin/post.js';
+import { registerBroadcastHandlers, handleBroadcastInput, broadcastSessions } from './admin/broadcast.js';
+import { registerAdminSupportHandlers, handleAdminSupportInput, adminSupportSessions } from './admin/support.js';
+import { registerBanHandlers, handleAdminBanInput, banAddSessions } from './admin/bans.js';
 import { t } from '../services/i18n.js';
+
+/**
+ * Whether the user is an admin in the middle of a typed-input flow (reject
+ * reason, posting, broadcast, support reply, ban by ID, a setting). Every
+ * `message` listener sees every message, so the user-side flows check this to
+ * leave such input alone — otherwise a stale user session (e.g. a support chat
+ * the admin opened and never sent) would take the same text as well.
+ *
+ * @param {number} userId
+ * @returns {boolean}
+ */
+export function isAwaitingAdminInput(userId) {
+    return isAwaitingRejectReason(userId)
+        || postSessions.has(userId)
+        || broadcastSessions.has(userId)
+        || adminSupportSessions.has(userId)
+        || banAddSessions.has(userId)
+        || userSessions.has(userId);
+}
 
 export function registerAdminHandlers(bot) {
     registerAuthHandlers(bot);

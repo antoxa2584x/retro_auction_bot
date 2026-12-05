@@ -19,6 +19,7 @@ import { registerUserPostHandlers, handleUserPostInput, beginUserPost } from './
 import { registerSupportHandlers, handleSupportInput } from './support.js';
 import { registerBanRequestHandlers, handleBanRequestInput } from './ban.js';
 import { isBanned } from '../../services/bans.js';
+import { isAwaitingAdminInput } from '../admin.js';
 import { registerPrefsHandlers, handleAlertsInput } from './prefs.js';
 import { registerRatingHandlers, handleRatingInput, sellerRatingLine } from './ratings.js';
 import { registerSecondChanceHandlers } from './secondChance.js';
@@ -194,6 +195,8 @@ export function registerUserCommands(bot) {
     bot.on('message', async (msg) => {
         if (msg.chat.type !== 'private') return;
         if (msg.text?.startsWith('/')) return;
+        // Input for an admin flow belongs to the admin listener alone.
+        if (isAwaitingAdminInput(msg.from.id)) return;
         const handled = await handleUserPostInput(bot, msg);
         if (handled) return;
 

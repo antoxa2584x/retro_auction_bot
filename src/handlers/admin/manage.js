@@ -49,6 +49,16 @@ function isAdmin(userId) {
 const adminSessions = new Map();
 
 /**
+ * Whether the admin pressed "Reject" and the bot is waiting for a typed reason.
+ *
+ * @param {number} userId
+ * @returns {boolean}
+ */
+export function isAwaitingRejectReason(userId) {
+    return Boolean(adminSessions.get(userId)?.pending_id);
+}
+
+/**
  * Removes the review card of a pending auction and its photo gallery.
  *
  * The card carries the approve/reject buttons, and the panel that follows a

@@ -16,7 +16,7 @@ import { formatBanRequest } from '../user/ban.js';
 import { sendAdminAuctionView, showAdminList } from './manage.js';
 
 /** Admins currently typing the ID of a user to ban. */
-const banAddSessions = new Set();
+export const banAddSessions = new Set();
 
 /**
  * Renders the ban list page in place of the current admin message.

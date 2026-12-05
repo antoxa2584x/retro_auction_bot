@@ -38,7 +38,7 @@ import fs from 'fs';
 import os from 'os';
 
 /** @type {Map<number, {admin_id: number, step: string, data: any, views: string[], viewMsgId: ?number}>} */
-const postSessions = new Map();
+export const postSessions = new Map();
 
 /**
  * Prompt and keyboard for every screen of the posting wizard, keyed by view name.
