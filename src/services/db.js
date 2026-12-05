@@ -231,7 +231,7 @@ db.exec(`
     );
 
     -- Buyer and seller rating each other after a finished lot. One rating per
-    -- rater and ratee per lot; rating again replaces it. The ratee is part of
+    -- rater and ratee per lot, final once given. The ratee is part of
     -- the key because a lot can change winner (second-chance offer): the seller
     -- rates the winner who dropped out and the one who took over separately.
     CREATE TABLE IF NOT EXISTS ratings
@@ -1201,14 +1201,13 @@ export const q = {
   // Ratings
   getRating: db.prepare(`SELECT * FROM ratings WHERE chat_id = ? AND message_id = ? AND rater_id = ? AND ratee_id = ?`),
   /**
-   * Saves a rating, replacing the rater's earlier one of the same user for the same lot. A new
-   * score clears the old comment: it was written about the old score.
+   * Saves a rating. A rating is final: an earlier one of the same user for the same lot is kept
+   * and nothing is written (check `.changes`).
    */
-  upsertRating: db.prepare(`
+  insertRating: db.prepare(`
     INSERT INTO ratings (chat_id, message_id, rater_id, ratee_id, score)
     VALUES (@chat_id, @message_id, @rater_id, @ratee_id, @score)
-    ON CONFLICT(chat_id, message_id, rater_id, ratee_id) DO UPDATE SET
-      score = excluded.score, comment = NULL, created_at = CURRENT_TIMESTAMP
+    ON CONFLICT(chat_id, message_id, rater_id, ratee_id) DO NOTHING
   `),
   setRatingComment: db.prepare(`UPDATE ratings SET comment = ? WHERE chat_id = ? AND message_id = ? AND rater_id = ? AND ratee_id = ?`),
   getRatingSummary: db.prepare(`
@@ -1219,6 +1218,14 @@ export const q = {
     SELECT score, comment, created_at FROM ratings
      WHERE ratee_id = ? AND comment IS NOT NULL
      ORDER BY created_at DESC LIMIT ?
+  `),
+  /** Ratings a user received that carry a comment, newest first, with the lot they were given for. */
+  getReceivedRatingComments: db.prepare(`
+    SELECT r.chat_id, r.message_id, r.rater_id, r.score, r.comment, r.created_at, a.title, a.creator_id
+      FROM ratings r
+      LEFT JOIN auctions a ON a.chat_id = r.chat_id AND a.message_id = r.message_id
+     WHERE r.ratee_id = ? AND r.comment IS NOT NULL
+     ORDER BY r.created_at DESC LIMIT ?
   `),
 
   // Second-chance offers

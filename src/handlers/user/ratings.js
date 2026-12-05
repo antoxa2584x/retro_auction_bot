@@ -3,6 +3,7 @@ import { t } from '../../services/i18n.js';
 import { isAdminUser } from '../../services/bans.js';
 import { getRatingTarget, formatRatingSummary, MAX_RATING_COMMENT_LENGTH } from '../../services/ratings.js';
 import { escapeHtml, getAuctionLink } from '../../utils/utils.js';
+import { makeRateButton } from '../../utils/keyboards.js';
 
 /**
  * Users who just rated and may add a comment.
@@ -16,6 +17,29 @@ const ratingSessions = new Map();
  * say) taken as a comment and sent to the other party.
  */
 const COMMENT_WINDOW_MS = 10 * 60 * 1000;
+
+/** How many of the latest comments /rating shows. */
+const MY_RATING_COMMENTS_LIMIT = 10;
+
+/**
+ * The /my or /won carousel message each open rating prompt was opened from,
+ * by prompt message ID, so its "Rate" button can be updated once the rating is
+ * given. Lost on restart; the button then just catches up on the next page turn.
+ * @type {Map<number, {messageId: number, keyboard: Object}>}
+ */
+const promptOrigins = new Map();
+
+/**
+ * Swaps the "Rate" button of the carousel message the rating came from for the
+ * "Rated" one, leaving the rest of its keyboard as it was.
+ */
+async function refreshRateButton(bot, chatId, origin, a, raterId) {
+    const button = makeRateButton(a, raterId);
+    if (!button || !origin.keyboard?.inline_keyboard) return;
+    const inline_keyboard = origin.keyboard.inline_keyboard.map(row =>
+        row.map(b => (b.callback_data === button.callback_data ? button : b)));
+    await bot.editMessageReplyMarkup({ inline_keyboard }, { chat_id: chatId, message_id: origin.messageId }).catch(() => {});
+}
 
 /**
  * The seller's rating as a line for the bid confirmation, or an empty string
@@ -36,6 +60,31 @@ export function sellerRatingLine(a) {
  * @param {TelegramBot} bot - Telegram bot instance.
  */
 export function registerRatingHandlers(bot) {
+    // The user's own rating and the latest comments left on it.
+    bot.onText(/^\/rating$/, async (msg) => {
+        if (msg.chat.type !== 'private') return;
+        const userId = msg.from.id;
+        let text = t('rating.my_header', { summary: formatRatingSummary(userId) });
+
+        const rows = q.getReceivedRatingComments.all(userId, MY_RATING_COMMENTS_LIMIT);
+        if (rows.length) {
+            const lines = rows.map(r => t(r.rater_id === r.creator_id ? 'rating.my_comment_from_seller' : 'rating.my_comment_from_buyer', {
+                score: r.score > 0 ? '👍' : '👎',
+                link: getAuctionLink(r.chat_id, r.message_id),
+                title: escapeHtml(r.title || ''),
+                comment: escapeHtml(r.comment)
+            }));
+            text += '\n\n' + t('rating.my_comments_header') + '\n\n' + lines.join('\n\n');
+        } else {
+            text += '\n\n' + t('rating.my_no_comments');
+        }
+
+        await bot.sendMessage(msg.chat.id, text, {
+            parse_mode: 'HTML',
+            link_preview_options: { is_disabled: true }
+        });
+    });
+
     bot.on('callback_query', async (query) => {
         const { data, message, from } = query;
         if (!data || !message) return;
@@ -50,16 +99,21 @@ export function registerRatingHandlers(bot) {
             if (!target) {
                 return bot.answerCallbackQuery(query.id, { text: t('rating.not_allowed'), show_alert: true }).catch(() => {});
             }
+            const existing = q.getRating.get(targetChatId, targetMsgId, from.id, target.rateeId);
+            if (existing) {
+                return bot.answerCallbackQuery(query.id, {
+                    text: t('rating.already_rated', { score: existing.score > 0 ? '👍' : '👎' }),
+                    show_alert: true
+                }).catch(() => {});
+            }
             await bot.answerCallbackQuery(query.id).catch(() => {});
 
-            const existing = q.getRating.get(targetChatId, targetMsgId, from.id, target.rateeId);
-            let text = t(target.role === 'buyer' ? 'rating.prompt_buyer' : 'rating.prompt_seller', {
+            const text = t(target.role === 'buyer' ? 'rating.prompt_buyer' : 'rating.prompt_seller', {
                 link: getAuctionLink(targetChatId, targetMsgId),
                 title: a.title
             });
-            if (existing) text += '\n\n' + t('rating.prompt_existing', { score: existing.score > 0 ? '👍' : '👎' });
 
-            await bot.sendMessage(chatId, text, {
+            const prompt = await bot.sendMessage(chatId, text, {
                 parse_mode: 'HTML',
                 link_preview_options: { is_disabled: true },
                 reply_markup: {
@@ -71,6 +125,10 @@ export function registerRatingHandlers(bot) {
                         [{ text: t('common.cancel'), callback_data: 'rate_cancel' }]
                     ]
                 }
+            });
+            promptOrigins.set(prompt.message_id, {
+                messageId: message.message_id,
+                keyboard: message.reply_markup
             });
             return;
         }
@@ -88,13 +146,28 @@ export function registerRatingHandlers(bot) {
                 return bot.deleteMessage(chatId, message.message_id).catch(() => {});
             }
 
-            q.upsertRating.run({
+            const origin = promptOrigins.get(message.message_id);
+            promptOrigins.delete(message.message_id);
+
+            // A second prompt opened before the first was answered must not
+            // overwrite the rating already given.
+            const { changes } = q.insertRating.run({
                 chat_id: targetChatId,
                 message_id: targetMsgId,
                 rater_id: from.id,
                 ratee_id: target.rateeId,
                 score
             });
+            if (!changes) {
+                const existing = q.getRating.get(targetChatId, targetMsgId, from.id, target.rateeId);
+                await bot.answerCallbackQuery(query.id, {
+                    text: t('rating.already_rated', { score: existing?.score > 0 ? '👍' : '👎' }),
+                    show_alert: true
+                }).catch(() => {});
+                return bot.deleteMessage(chatId, message.message_id).catch(() => {});
+            }
+            if (origin) await refreshRateButton(bot, chatId, origin, a, from.id);
+
             ratingSessions.set(from.id, {
                 chatId: targetChatId,
                 msgId: targetMsgId,
@@ -126,6 +199,7 @@ export function registerRatingHandlers(bot) {
         }
 
         if (data === 'rate_cancel') {
+            promptOrigins.delete(message.message_id);
             await bot.answerCallbackQuery(query.id).catch(() => {});
             await bot.deleteMessage(chatId, message.message_id).catch(() => {});
         }

@@ -4,6 +4,7 @@
     "my": "My auctions",
     "bids": "My bids",
     "won": "Won auctions",
+    "rating": "My rating",
     "about": "About the bot",
     "admin_panel": "Admin panel",
     "alerts": "New lot alerts",
@@ -324,8 +325,8 @@
     "no_username_alert": "Set a username (@nickname) in Telegram to place bids.",
     "no_username_text": "🔒 <b>You have no username</b>\n\nTo place bids, the seller must be able to contact you once the auction ends.\n\nSet a public username in Telegram: <b>Settings → Username</b>.\n\nAfter that, place your bid again.",
     "confirm_text": "You are about to bid on the auction:\n\n{{title}}\n\nBid amount: <b>{{price}} {{cur}}</b>",
-    "welcome": "Hi! I am an auction bot. You can bid in the channel.\n\nCommands:\n/menu - User menu (won, active, watchlist)\n/my - Auctions I posted\n/bids - Auctions I am bidding on\n/won - My won auctions\n/alerts - New lot alerts\n/notifications - Notification settings\n/support - Contact admin\n/about - About the bot",
-    "about_text": "🎯 <b>Retro Auction Bot</b> — smart auctions inside Telegram\nVersion: v{{version}}\n\nRuns auctions in your Telegram channel: every lot gets bid buttons, the post updates live, and the auction closes on schedule with the winner announced.\n\n⚡ <b>For bidders:</b>\n• One-tap bidding with confirmation, or enter your own amount\n• Anti-sniping: late bids extend the auction\n• Outbid and win notifications, with a quick re-bid button\n• Reminders before the end (1–12 h) and a 30-minute warning\n• Alerts when a new lot appears in a category or matches your keywords\n• Notification settings with quiet hours\n• Buyer and seller ratings after each deal\n• Submit your own lots and request a restart of finished ones, with stats on how they did\n• Contact the admins right from the bot\n• /my, /bids and /won to track your auctions\n• Ukrainian & English\n\n🛠 <b>Admin tools:</b>\n• Step-by-step posting wizard with AI-generated titles and descriptions\n• Review queue for user lots and restart requests\n• Categories, custom currency, templates and photo watermark\n• Finish, restart, or remove the last bid on any auction\n• Second-chance offers to the next bidder when a winner drops out\n• User bans, support replies and broadcasts\n\n🔗 <b>GitHub:</b> https://github.com/antoxa2584x/retro_auction_bot\n\n🔨 Perfect for Telegram channels that want fast, clean, and automated auction workflows.",
+    "welcome": "Hi! I am an auction bot. You can bid in the channel.\n\nCommands:\n/menu - User menu (won, active, watchlist)\n/my - Auctions I posted\n/bids - Auctions I am bidding on\n/won - My won auctions\n/rating - My rating and comments\n/alerts - New lot alerts\n/notifications - Notification settings\n/support - Contact admin\n/about - About the bot",
+    "about_text": "🎯 <b>Retro Auction Bot</b> — smart auctions inside Telegram\nVersion: v{{version}}\n\nRuns auctions in your Telegram channel: every lot gets bid buttons, the post updates live, and the auction closes on schedule with the winner announced.\n\n⚡ <b>For bidders:</b>\n• One-tap bidding with confirmation, or enter your own amount\n• Anti-sniping: late bids extend the auction\n• Outbid and win notifications, with a quick re-bid button\n• Reminders before the end (1–12 h) and a 30-minute warning\n• Alerts when a new lot appears in a category or matches your keywords\n• Notification settings with quiet hours\n• Buyer and seller ratings after each deal\n• Submit your own lots and request a restart of finished ones, with stats on how they did\n• Contact the admins right from the bot\n• /my, /bids and /won to track your auctions, /rating for your rating\n• Ukrainian & English\n\n🛠 <b>Admin tools:</b>\n• Step-by-step posting wizard with AI-generated titles and descriptions\n• Review queue for user lots and restart requests\n• Categories, custom currency, templates and photo watermark\n• Finish, restart, or remove the last bid on any auction\n• Second-chance offers to the next bidder when a winner drops out\n• User bans, support replies and broadcasts\n\n🔗 <b>GitHub:</b> https://github.com/antoxa2584x/retro_auction_bot\n\n🔨 Perfect for Telegram channels that want fast, clean, and automated auction workflows.",
     "my_active_header": "<b>Your active auctions:</b>",
     "watchlist_header": "<b>Your watch list:</b>",
     "no_my_active": "You haven't participated in any active auctions yet.",
@@ -516,7 +517,7 @@
     "not_allowed": "You can't rate this lot.",
     "prompt_buyer": "How did the deal go with the buyer of <a href=\"{{link}}\">\"{{title}}\"</a>?",
     "prompt_seller": "How did the deal go with the seller of <a href=\"{{link}}\">\"{{title}}\"</a>?",
-    "prompt_existing": "Your current rating: {{score}}. Rating again replaces it.",
+    "already_rated": "You have already rated this deal: {{score}}. A rating can't be changed.",
     "saved_alert": "Rating saved",
     "comment_prompt": "Thanks! Add a short comment if you like (up to {{max}} characters), or tap Skip.",
     "comment_empty": "Send the comment as text, or tap Skip.",
@@ -529,9 +530,16 @@
     "admin_leader_line": "⭐ Leader/winner rating: {{summary}}",
     "admin_seller_line": "⭐ Seller rating: {{summary}}",
     "admin_user_line": "⭐ Rating: {{summary}}",
+    "my_header": "⭐ <b>Your rating:</b> {{summary}}",
+    "my_comments_header": "💬 <b>Latest comments:</b>",
+    "my_no_comments": "No comments yet.",
+    "my_comment_from_seller": "{{score}} From the seller of <a href=\"{{link}}\">\"{{title}}\"</a>\n<i>{{comment}}</i>",
+    "my_comment_from_buyer": "{{score}} From the buyer of <a href=\"{{link}}\">\"{{title}}\"</a>\n<i>{{comment}}</i>",
     "kb": {
       "rate_buyer": "⭐ Rate the buyer",
-      "rate_seller": "⭐ Rate the seller"
+      "rate_seller": "⭐ Rate the seller",
+      "rated_buyer": "✅ Buyer rated {{score}}",
+      "rated_seller": "✅ Seller rated {{score}}"
     }
   },
   "second_chance": {

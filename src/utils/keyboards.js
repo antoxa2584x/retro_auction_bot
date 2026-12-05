@@ -356,6 +356,27 @@ export function makeAdminSupportViewKb(message, page = 0, photoCount = 0) {
 }
 
 /**
+ * The "rate the buyer / seller" button of a finished lot, or null when the
+ * viewer has no one to rate. Once rated it shows the score given; tapping it
+ * then only says the rating is final.
+ *
+ * @param {Object} auction - Auction row.
+ * @param {number} viewerId - User looking at the lot.
+ * @returns {Object|null} Inline keyboard button.
+ */
+export function makeRateButton(auction, viewerId) {
+    const target = getRatingTarget(auction, viewerId);
+    if (!target) return null;
+    const given = q.getRating.get(auction.chat_id, auction.message_id, viewerId, target.rateeId);
+    const callback_data = `rate:${auction.chat_id}:${auction.message_id}`;
+    if (given) {
+        const label = target.role === 'buyer' ? 'rating.kb.rated_buyer' : 'rating.kb.rated_seller';
+        return { text: t(label, { score: given.score > 0 ? '👍' : '👎' }), callback_data };
+    }
+    return { text: t(target.role === 'buyer' ? 'rating.kb.rate_buyer' : 'rating.kb.rate_seller'), callback_data };
+}
+
+/**
  * Creates a carousel navigation keyboard for "/my" or "/won" auctions.
  *
  * @param {number} index - Current auction index.
@@ -391,15 +412,8 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
         const viewerId = prefix === 'created' ? auction.creator_id : auction.leader_id;
 
         // ...and rate them, the same pairing as the ban request below.
-        const ratingTarget = getRatingTarget(auction, viewerId);
-        if (ratingTarget) {
-            const given = q.getRating.get(auction.chat_id, auction.message_id, viewerId, ratingTarget.rateeId);
-            const label = ratingTarget.role === 'buyer' ? 'rating.kb.rate_buyer' : 'rating.kb.rate_seller';
-            buttons.push([{
-                text: given ? `${t(label)} (${given.score > 0 ? '👍' : '👎'})` : t(label),
-                callback_data: `rate:${auction.chat_id}:${auction.message_id}`
-            }]);
-        }
+        const rateButton = makeRateButton(auction, viewerId);
+        if (rateButton) buttons.push([rateButton]);
 
         const targetId = getBanTarget(auction, viewerId, role);
         if (targetId && !isBanned(targetId)) {
