@@ -34,10 +34,15 @@ function profileButtonKb(userId, label) {
  * @param {string} text - HTML text (used as the caption when a photo is given).
  * @param {Object} [replyMarkup] - Keyboard from profileButtonKb.
  * @param {string} [photoId] - Photo to send the text as a caption of.
+ * @param {boolean} [silent] - Deliver without a notification sound.
  */
-async function sendWithProfileButton(bot, chatId, text, replyMarkup, photoId) {
+async function sendWithProfileButton(bot, chatId, text, replyMarkup, photoId, silent = false) {
     const send = (markup) => {
-        const opts = { parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) };
+        const opts = {
+            parse_mode: 'HTML',
+            ...(markup ? { reply_markup: markup } : {}),
+            ...(silent ? { disable_notification: true } : {})
+        };
         return photoId
             ? bot.sendPhoto(chatId, photoId, { caption: truncateCaption(text), ...opts })
             : bot.sendMessage(chatId, text, opts);
@@ -481,7 +486,7 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                 // Notify admins. The admin who created the auction gets the loud
                 // "sold" banner so their own sale stands out in a DM list that
                 // also carries every other admin's closings; everyone else gets
-                // the quiet variant. creator_id is null for auctions picked up
+                // the quiet variant, delivered without sound. creator_id is null for auctions picked up
                 // from a raw channel post, and is the submitting user's id for
                 // approved user auctions — in both cases no admin owns it and
                 // all of them get the quiet text.
@@ -497,14 +502,17 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                 const ownerNotifyText = t('scheduler.admin_finished_notify', notifyVars);
                 const otherNotifyText = t('scheduler.admin_finished_notify_other', notifyVars);
                 const winnerKb = profileButtonKb(freshRow.leader_id, t('scheduler.kb.open_winner'));
-                await Promise.allSettled(admins.map(admin =>
-                    sendWithProfileButton(
+                await Promise.allSettled(admins.map(admin => {
+                    const isOwner = freshRow.creator_id === admin.user_id;
+                    return sendWithProfileButton(
                         bot,
                         admin.user_id,
-                        freshRow.creator_id === admin.user_id ? ownerNotifyText : otherNotifyText,
-                        winnerKb
-                    ).catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message))
-                ));
+                        isOwner ? ownerNotifyText : otherNotifyText,
+                        winnerKb,
+                        undefined,
+                        !isOwner
+                    ).catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message));
+                }));
             }
         } catch (e) {
             console.error('Error closing auction with winner:', e.message);
@@ -526,14 +534,17 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
             });
 
             if (shouldNotify) {
-                // Notify admins about no bids
+                // Notify admins about no bids; only the creator hears it.
                 const adminNotifyText = t('scheduler.admin_no_bids_notify', {
                     link: auctionLink,
                     title: freshRow.title
                 });
                 notifySent = true;
                 await Promise.allSettled(admins.map(admin =>
-                    bot.sendMessage(admin.user_id, adminNotifyText, { parse_mode: 'HTML' })
+                    bot.sendMessage(admin.user_id, adminNotifyText, {
+                        parse_mode: 'HTML',
+                        disable_notification: freshRow.creator_id !== admin.user_id
+                    })
                         .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message))
                 ));
             }
