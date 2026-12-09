@@ -56,6 +56,87 @@ async function sendWithProfileButton(bot, chatId, text, replyMarkup, photoId, si
 }
 
 /**
+ * Quiet "auction finished" notices waiting to go out, keyed by admin id.
+ *
+ * Lots from users are often submitted together with the same end time, and one
+ * DM per closed lot buried every admin's chat. Notices about lots the admin
+ * doesn't own are held briefly and sent as one digest; the owner's own
+ * closings still go out immediately. The buffer lives in memory, so a restart
+ * inside the window drops what was waiting.
+ *
+ * @type {Map<number, {items: Array<{single: string, line: string, button?: Object}>, timer: ?NodeJS.Timeout, firstAt: number}>}
+ */
+const adminDigests = new Map();
+
+/** A digest goes out once no other lot has closed for this long... */
+const DIGEST_QUIET_MS = 2 * 60_000;
+/** ...but the first notice in it is never held longer than this. */
+const DIGEST_MAX_WAIT_MS = 5 * 60_000;
+/** Headroom under Telegram's 4096-character message limit. */
+const DIGEST_MAX_LENGTH = 3800;
+
+/**
+ * Queues a quiet "auction finished" notice for an admin's next digest.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} adminId - Recipient.
+ * @param {{single: string, line: string, button?: Object}} item - The full
+ *   notice (sent as is when it ends up alone), its one-entry digest form, and
+ *   an optional profile button for the winner.
+ */
+function queueAdminDigest(bot, adminId, item) {
+    const now = Date.now();
+    let digest = adminDigests.get(adminId);
+    if (!digest) {
+        digest = { items: [], timer: null, firstAt: now };
+        adminDigests.set(adminId, digest);
+    }
+    digest.items.push(item);
+    clearTimeout(digest.timer);
+    const delay = Math.min(DIGEST_QUIET_MS, digest.firstAt + DIGEST_MAX_WAIT_MS - now);
+    digest.timer = setTimeout(() => {
+        flushAdminDigest(bot, adminId).catch(e =>
+            console.error(`Failed to send finished-auctions digest to admin ${adminId}:`, e.message));
+    }, Math.max(0, delay));
+}
+
+/**
+ * Sends an admin's queued notices without sound: a single notice in its usual
+ * form, several as one list, split across messages when it gets too long.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} adminId - Recipient.
+ */
+async function flushAdminDigest(bot, adminId) {
+    const digest = adminDigests.get(adminId);
+    adminDigests.delete(adminId);
+    if (!digest || digest.items.length === 0) return;
+
+    const { items } = digest;
+    if (items.length === 1) {
+        const [item] = items;
+        const kb = item.button ? { inline_keyboard: [[item.button]] } : undefined;
+        return sendWithProfileButton(bot, adminId, item.single, kb, undefined, true);
+    }
+
+    const header = t('scheduler.admin_finished_digest_header', { count: items.length });
+    const chunks = [];
+    let current = null;
+    for (const item of items) {
+        if (!current || current.text.length + item.line.length + 2 > DIGEST_MAX_LENGTH) {
+            current = { text: header, buttons: [] };
+            chunks.push(current);
+        }
+        current.text += '\n\n' + item.line;
+        if (item.button) current.buttons.push([item.button]);
+    }
+    for (const chunk of chunks) {
+        const kb = chunk.buttons.length ? { inline_keyboard: chunk.buttons } : undefined;
+        await sendWithProfileButton(bot, adminId, chunk.text, kb, undefined, true);
+    }
+}
+
+/**
  * Sends the "you won" message, with a button to the seller when the auction's
  * contact is a user known only by id (see profileButtonKb).
  *
@@ -484,12 +565,12 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                 }
 
                 // Notify admins. The admin who created the auction gets the loud
-                // "sold" banner so their own sale stands out in a DM list that
-                // also carries every other admin's closings; everyone else gets
-                // the quiet variant, delivered without sound. creator_id is null for auctions picked up
-                // from a raw channel post, and is the submitting user's id for
-                // approved user auctions — in both cases no admin owns it and
-                // all of them get the quiet text.
+                // "sold" banner right away so their own sale stands out; everyone
+                // else gets the quiet variant through the digest, so lots closing
+                // together arrive as one silent message. creator_id is null for
+                // auctions picked up from a raw channel post, and is the
+                // submitting user's id for approved user auctions — in both cases
+                // no admin owns it and all of them get the digest.
                 const escapedWinnerName = escapeHtml(freshRow.leader_name);
                 const notifyVars = {
                     link: auctionLink,
@@ -502,16 +583,21 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                 const ownerNotifyText = t('scheduler.admin_finished_notify', notifyVars);
                 const otherNotifyText = t('scheduler.admin_finished_notify_other', notifyVars);
                 const winnerKb = profileButtonKb(freshRow.leader_id, t('scheduler.kb.open_winner'));
+                const digestItem = {
+                    single: otherNotifyText,
+                    line: t('scheduler.admin_digest_sold', notifyVars),
+                    // Several winners can share a digest, so its button names whose profile it opens.
+                    button: profileButtonKb(freshRow.leader_id,
+                        t('scheduler.kb.open_winner_named', { name: String(freshRow.leader_name || freshRow.leader_id).slice(0, 40) })
+                    )?.inline_keyboard[0][0]
+                };
                 await Promise.allSettled(admins.map(admin => {
-                    const isOwner = freshRow.creator_id === admin.user_id;
-                    return sendWithProfileButton(
-                        bot,
-                        admin.user_id,
-                        isOwner ? ownerNotifyText : otherNotifyText,
-                        winnerKb,
-                        undefined,
-                        !isOwner
-                    ).catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message));
+                    if (freshRow.creator_id !== admin.user_id) {
+                        queueAdminDigest(bot, admin.user_id, digestItem);
+                        return;
+                    }
+                    return sendWithProfileButton(bot, admin.user_id, ownerNotifyText, winnerKb)
+                        .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message));
                 }));
             }
         } catch (e) {
@@ -534,19 +620,20 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
             });
 
             if (shouldNotify) {
-                // Notify admins about no bids; only the creator hears it.
-                const adminNotifyText = t('scheduler.admin_no_bids_notify', {
-                    link: auctionLink,
-                    title: freshRow.title
-                });
+                // Notify admins about no bids; only the creator hears it, the
+                // rest get it in their quiet digest.
+                const noBidsVars = { link: auctionLink, title: freshRow.title };
+                const adminNotifyText = t('scheduler.admin_no_bids_notify', noBidsVars);
+                const digestItem = { single: adminNotifyText, line: t('scheduler.admin_digest_no_bids', noBidsVars) };
                 notifySent = true;
-                await Promise.allSettled(admins.map(admin =>
-                    bot.sendMessage(admin.user_id, adminNotifyText, {
-                        parse_mode: 'HTML',
-                        disable_notification: freshRow.creator_id !== admin.user_id
-                    })
-                        .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message))
-                ));
+                await Promise.allSettled(admins.map(admin => {
+                    if (freshRow.creator_id !== admin.user_id) {
+                        queueAdminDigest(bot, admin.user_id, digestItem);
+                        return;
+                    }
+                    return bot.sendMessage(admin.user_id, adminNotifyText, { parse_mode: 'HTML' })
+                        .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message));
+                }));
             }
         } catch (e) {
             console.error('Error closing auction without winner:', e.message);

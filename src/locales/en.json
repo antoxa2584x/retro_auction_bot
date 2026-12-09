@@ -447,8 +447,12 @@
   "scheduler": {
     "kb": {
       "contact_seller": "💬 Contact the seller",
-      "open_winner": "👤 Open winner profile"
+      "open_winner": "👤 Open winner profile",
+      "open_winner_named": "👤 {{name}}"
     },
+    "admin_finished_digest_header": "🏁 <b>Auctions finished: {{count}}</b>",
+    "admin_digest_sold": "📦 <a href=\"{{link}}\">{{title}}</a> — <b>{{price}} {{cur}}</b>\n👤 {{mention}} (ID: {{user_id}})",
+    "admin_digest_no_bids": "📦 <a href=\"{{link}}\">{{title}}</a> — no bids",
     "winner_notify": "🏆 Congratulations! You won the auction <a href=\"{{link}}\">\"{{title}}\"</a>!\nFinal price: <b>{{price}} {{cur}}</b>\n\nFor further steps, contact {{admin_link}}",
     "admin_finished_notify": "🏆🏆🏆 <b>SOLD — YOU HAVE A WINNER!</b>\n➖➖➖➖➖➖➖➖➖➖\n📦 Item: <a href=\"{{link}}\">{{title}}</a>\n💰 Price: <b>{{price}} {{cur}}</b>\n👤 Winner: {{mention}} (ID: {{user_id}})\n➖➖➖➖➖➖➖➖➖➖\n✅ Contact the winner to arrange payment and delivery.",
     "admin_finished_notify_other": "🏁 <b>Auction finished — sold.</b>\n\n📦 Item: <a href=\"{{link}}\">{{title}}</a>\n💰 Price: <b>{{price}} {{cur}}</b>\n👤 Winner: {{mention}} (ID: {{user_id}})",

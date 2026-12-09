@@ -447,8 +447,12 @@
   "scheduler": {
     "kb": {
       "contact_seller": "💬 Зв'язатися з продавцем",
-      "open_winner": "👤 Профіль переможця"
+      "open_winner": "👤 Профіль переможця",
+      "open_winner_named": "👤 {{name}}"
     },
+    "admin_finished_digest_header": "🏁 <b>Завершено аукціонів: {{count}}</b>",
+    "admin_digest_sold": "📦 <a href=\"{{link}}\">{{title}}</a> — <b>{{price}} {{cur}}</b>\n👤 {{mention}} (ID: {{user_id}})",
+    "admin_digest_no_bids": "📦 <a href=\"{{link}}\">{{title}}</a> — без ставок",
     "winner_notify": "🏆 Вітаємо! Ви перемогли в аукціоні <a href=\"{{link}}\">\"{{title}}\"</a>!\nФінальна ціна: <b>{{price}} {{cur}}</b>\n\nДля подальших кроків, зв'яжіться з {{admin_link}}",
     "admin_finished_notify": "🏆🏆🏆 <b>ПРОДАНО — Є ПЕРЕМОЖЕЦЬ!</b>\n➖➖➖➖➖➖➖➖➖➖\n📦 Товар: <a href=\"{{link}}\">{{title}}</a>\n💰 Ціна: <b>{{price}} {{cur}}</b>\n👤 Переможець: {{mention}} (ID: {{user_id}})\n➖➖➖➖➖➖➖➖➖➖\n✅ Зв'яжіться з переможцем щодо оплати та доставки.",
     "admin_finished_notify_other": "🏁 <b>Аукціон завершено — продано.</b>\n\n📦 Товар: <a href=\"{{link}}\">{{title}}</a>\n💰 Ціна: <b>{{price}} {{cur}}</b>\n👤 Переможець: {{mention}} (ID: {{user_id}})",
