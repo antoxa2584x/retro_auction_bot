@@ -10,8 +10,7 @@ import {
     makeCategoryKb,
     withBackButton
 } from '../../utils/keyboards.js';
-import { TZ, getMaxUserAuctions, isUserPostEnabled } from "../../config/env.js";
-import { formatInTimeZone } from 'date-fns-tz';
+import { getMaxUserAuctions, isUserPostEnabled } from "../../config/env.js";
 import { addDays, set } from 'date-fns';
 import { t } from '../../services/i18n.js';
 import { isBanned } from '../../services/bans.js';
@@ -146,6 +145,8 @@ export function registerUserPostHandlers(bot) {
             if (!session || session.step !== 'TIME') return;
 
             const hour = parseInt(data.split(':')[1]);
+            session.data.end_hour = hour;
+            // Only a preview: the real end time is counted from approval.
             const endAt = addDays(new Date(), session.data.duration_days);
             session.data.end_at = set(endAt, { hours: hour, minutes: 0, seconds: 0, milliseconds: 0 });
 
@@ -240,7 +241,9 @@ export function registerUserPostHandlers(bot) {
                 end_at: sessionData.end_at.toISOString(),
                 is_continuous: sessionData.is_continuous || 0,
                 continuous_minutes: sessionData.continuous_minutes || 5,
-                category: sessionData.category || null
+                category: sessionData.category || null,
+                duration_days: sessionData.duration_days,
+                end_hour: sessionData.end_hour
             });
 
             // Notify admins
@@ -431,7 +434,10 @@ function buildConfirmText(data) {
         full_text: buildAuctionText(data, false, false),
         min_bid: data.min_bid,
         step: data.step,
-        end_at: formatInTimeZone(data.end_at, TZ, 'dd.MM HH:mm'),
+        end_at: t('admin.user_post_end_after_approval', {
+            days: data.duration_days,
+            hour: String(data.end_hour).padStart(2, '0')
+        }),
         continuous: data.is_continuous ? t('admin.kb.yes') : t('admin.kb.no'),
         cur: q.getSetting.get('CURRENCY')?.value || '₴'
     });

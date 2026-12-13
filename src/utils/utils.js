@@ -579,6 +579,21 @@ function sendPhotosAsReply(bot, chatId, photoIds, replyToId) {
 }
 
 /**
+ * End time of a pending (user-submitted) auction if it were approved at `now`:
+ * the picked number of days counted from approval, at the picked hour.
+ * Submissions stored before the duration was kept fall back to their fixed
+ * end_at.
+ *
+ * @param {Object} p - pending_auctions row.
+ * @param {Date} [now] - Approval moment.
+ * @returns {Date} End time.
+ */
+export function pendingEndAt(p, now = new Date()) {
+    if (p.duration_days == null || p.end_hour == null) return new Date(p.end_at);
+    return set(addDays(now, p.duration_days), { hours: p.end_hour, minutes: 0, seconds: 0, milliseconds: 0 });
+}
+
+/**
  * Calculates the default end date for an auction.
  * 
  * @returns {Date} Default end date.

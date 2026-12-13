@@ -31,7 +31,8 @@ import {
     stripHtml,
     truncateCaption,
     setStatusTag,
-    escapeHtml
+    escapeHtml,
+    pendingEndAt
 } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { attachAuctionKeyboard } from '../../utils/publish.js';
@@ -527,7 +528,8 @@ export function registerManageHandlers(bot) {
             const comments = formatRecentComments(p.user_id);
             if (comments) ratingText += '\n' + comments;
 
-            const text = headerText + '\n\n' + buildAuctionText(p, true, false) + '\n\n' + ratingText;
+            // Shows the end time the lot would get if approved now.
+            const text = headerText + '\n\n' + buildAuctionText({ ...p, end_at: pendingEndAt(p) }, true, false) + '\n\n' + ratingText;
 
             const photoIds = p.photo_ids ? p.photo_ids.split(',') : [];
             if (photoIds.length > 0) {
@@ -601,13 +603,16 @@ export function registerManageHandlers(bot) {
                 return bot.answerCallbackQuery(query.id, { text: t('ban.author_banned_alert'), show_alert: true }).catch(() => {});
             }
 
-            // The end time was picked at submission; if review took longer, it
-            // is already gone. Posting it would put a lot in the channel that
-            // node-schedule never closes (it skips past dates), so reject it and
-            // tell the owner to resubmit with a later time.
-            if (new Date(p.end_at) <= new Date()) {
+            // The duration runs from approval, so the end time is fixed now.
+            const endDate = pendingEndAt(p);
+
+            // Only submissions from before the duration was stored carry a fixed
+            // end time, which may have passed during review. Posting it would put
+            // a lot in the channel that node-schedule never closes (it skips past
+            // dates), so reject it and tell the owner to resubmit.
+            if (endDate <= new Date()) {
                 q.updatePendingAuctionStatus.run('rejected', id);
-                const endAt = formatInTimeZone(new Date(p.end_at), TZ, 'dd.MM.yyyy HH:mm');
+                const endAt = formatInTimeZone(endDate, TZ, 'dd.MM.yyyy HH:mm');
                 const notification = t('admin.pending_auction_rejected_reason', { reason: t('admin.pending_auction_reject_reason_expired') })
                     + '\n\n' + t('admin.pending_auction_reject_reason_expired_details', { end_at: endAt });
 
@@ -630,7 +635,7 @@ export function registerManageHandlers(bot) {
             let sentMsg = null;
             try {
                 const channelId = getChannelId();
-                const auctionPost = buildAuctionText(p);
+                const auctionPost = buildAuctionText({ ...p, end_at: endDate.toISOString() });
 
                 const photoIds = p.photo_ids ? p.photo_ids.split(',') : [];
 
@@ -661,7 +666,7 @@ export function registerManageHandlers(bot) {
                     step: p.step,
                     current_price: p.min_bid,
                     admin_contact: p.user_id ? `tg://user?id=${p.user_id}` : getContactNickname(),
-                    end_at: new Date(p.end_at).toISOString(),
+                    end_at: endDate.toISOString(),
                     is_continuous: p.is_continuous,
                     continuous_minutes: p.continuous_minutes,
                     creator_id: p.user_id,
@@ -692,7 +697,7 @@ export function registerManageHandlers(bot) {
                     }
                 }
 
-                scheduleClose(bot, channelId, sentMsg.message_id, new Date(p.end_at));
+                scheduleClose(bot, channelId, sentMsg.message_id, endDate);
                 // Detached: alerting followers must not hold up the admin.
                 notifyNewAuction(bot, channelId, sentMsg.message_id);
 

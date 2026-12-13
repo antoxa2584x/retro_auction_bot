@@ -361,7 +361,12 @@ const pendingMigrations = [
     { name: 'first_name', type: 'TEXT' },
     { name: 'last_name', type: 'TEXT' },
     // Carried onto the auction when the submission is approved.
-    { name: 'category', type: 'TEXT' }
+    { name: 'category', type: 'TEXT' },
+    // The duration the submitter picked. The end time is counted from the
+    // moment an admin approves the lot (see pendingEndAt in utils/utils.js),
+    // not from submission. Rows predating this keep their fixed end_at.
+    { name: 'duration_days', type: 'INTEGER' },
+    { name: 'end_hour', type: 'INTEGER' }
 ];
 
 for (const m of pendingMigrations) {
@@ -1030,8 +1035,8 @@ export const q = {
   countApprovedAuctionsByUser: db.prepare("SELECT COUNT(*) as count FROM pending_auctions WHERE user_id = ? AND status = 'approved'"),
   countPendingAuctionsByUser: db.prepare("SELECT COUNT(*) as count FROM pending_auctions WHERE user_id = ? AND status = 'pending'"),
   insertPendingAuction: db.prepare(`
-    INSERT INTO pending_auctions (user_id, username, first_name, last_name, title, full_text, photo_ids, min_bid, step, end_at, is_continuous, continuous_minutes, category)
-    VALUES (:user_id, :username, :first_name, :last_name, :title, :full_text, :photo_ids, :min_bid, :step, :end_at, :is_continuous, :continuous_minutes, :category)
+    INSERT INTO pending_auctions (user_id, username, first_name, last_name, title, full_text, photo_ids, min_bid, step, end_at, is_continuous, continuous_minutes, category, duration_days, end_hour)
+    VALUES (:user_id, :username, :first_name, :last_name, :title, :full_text, :photo_ids, :min_bid, :step, :end_at, :is_continuous, :continuous_minutes, :category, :duration_days, :end_hour)
   `),
   updatePendingAuctionStatus: db.prepare("UPDATE pending_auctions SET status = ? WHERE id = ?"),
   deletePendingAuction: db.prepare("DELETE FROM pending_auctions WHERE id = ?"),
