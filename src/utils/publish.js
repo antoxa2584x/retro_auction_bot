@@ -1,5 +1,6 @@
 import { makeKb } from './keyboards.js';
-import { logError, logInfo } from '../services/logger.js';
+import { q } from '../services/db.js';
+import { logError, logInfo, logWarn } from '../services/logger.js';
 
 /**
  * Delays before each *background* retry. The first attempt runs inline, so a
@@ -61,19 +62,69 @@ export async function attachAuctionKeyboard(bot, { source, chatId, messageId, pr
     return false;
 }
 
+/** Gap between posts in the startup sweep, so it stays under the channel's edit limit. */
+const RESTORE_INTERVAL_MS = 3000;
+
+/**
+ * Re-applies the bid keyboard to every running auction's channel post.
+ *
+ * A post can lose its buttons after it was published — a channel admin editing
+ * it in the Telegram app is the likely way — and a lot without buttons takes no
+ * bids, with nothing in the bot to notice. Re-sending the keyboard is also the
+ * check: Telegram answers "message is not modified" when it is already there,
+ * so only posts that were actually missing (or stale) buttons get changed, and
+ * those are logged.
+ *
+ * Needs the bot username set first — the deep links are built from it, and a
+ * sweep before that would replace every keyboard with links to the wrong bot.
+ * Runs detached and paced; the auction row is re-read right before each edit
+ * so a bid placed mid-sweep isn't overwritten with an older price.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @returns {Promise<void>}
+ */
+export async function restoreAuctionKeyboards(bot) {
+    const rows = q.selectActive.all();
+    let restored = 0;
+    let failed = 0;
+
+    for (const row of rows) {
+        // Already ended: closeAuction is about to replace this keyboard anyway.
+        if (new Date(row.end_at) <= new Date()) continue;
+
+        const auction = q.getAuction.get(row.chat_id, row.message_id);
+        if (!auction || auction.status !== 'active') continue;
+
+        const kb = makeKb(auction.chat_id, auction.message_id, auction.current_price, auction.participants_count);
+        const outcome = await attemptAttach(bot, kb, auction.chat_id, auction.message_id);
+        if (outcome.changed) {
+            restored++;
+            logWarn('auction_keyboard_restored', { chat_id: auction.chat_id, message_id: auction.message_id });
+        } else if (!outcome.done) {
+            failed++;
+            logError('auction_keyboard_restore_failed', { chat_id: auction.chat_id, message_id: auction.message_id, error: outcome.error });
+        }
+
+        await sleep(RESTORE_INTERVAL_MS);
+    }
+
+    logInfo('auction_keyboards_checked', { checked: rows.length, restored, failed });
+}
+
 /**
  * One edit attempt, classified for the retry loop.
  *
- * @returns {Promise<{done: boolean, permanent?: boolean, error?: Error}>}
+ * @returns {Promise<{done: boolean, changed?: boolean, permanent?: boolean, error?: Error}>}
+ *   `changed` is true when the post didn't already carry this keyboard.
  */
 async function attemptAttach(bot, kb, chatId, messageId) {
     try {
         await bot.editMessageReplyMarkup(kb, { chat_id: chatId, message_id: messageId });
-        return { done: true };
+        return { done: true, changed: true };
     } catch (e) {
         // The post already carries this exact keyboard — the goal, reached by
         // someone else (a bid arriving mid-retry rewrites it too).
-        if (e?.message?.includes('message is not modified')) return { done: true };
+        if (e?.message?.includes('message is not modified')) return { done: true, changed: false };
         return { done: false, permanent: PERMANENT_ERROR.test(e?.message || ''), error: e };
     }
 }

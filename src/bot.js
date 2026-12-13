@@ -9,6 +9,7 @@ import { registerCallbackHandler } from './handlers/callbacks.js';
 import { registerChannelPostHandler } from './handlers/channelPost.js';
 import { registerAdminHandlers } from './handlers/admin.js';
 import { restoreJobs } from './services/scheduler.js';
+import { restoreAuctionKeyboards } from './utils/publish.js';
 import { startWebServer } from './services/web.js';
 import { startDeferredFlush } from './services/prefs.js';
 import { q } from './services/db.js';
@@ -39,6 +40,9 @@ bot.setMaxListeners(30);
 bot.getMe().then((me) => {
     setBotUsername(me.username);
     console.log(`Bot username set to: @${me.username}`);
+    // Put back buttons that running auctions lost while live. Only after the
+    // username is known: the keyboard's deep links are built from it.
+    restoreAuctionKeyboards(bot).catch(e => logError('auction_keyboard_sweep_failed', { error: e }));
 }).catch((err) => {
     console.error('Error fetching bot info:', err.message);
 });
