@@ -517,25 +517,34 @@ export function parsePhotoIds(value) {
  * any inline keyboard stays attached to the message the text is on) and the
  * rest follow as a gallery replying to it.
  *
- * A failure to send the gallery is logged rather than thrown: the caption and
- * the keyboard already made it, and losing the extra photos must not look like
- * the whole delivery failed.
+ * Telegram caps captions at 1024 characters, so text longer than that is sent
+ * as its own message (keeping the keyboard) and all photos follow as a reply
+ * to it instead of the text being cut.
+ *
+ * A failure to send the photos after the text is logged rather than thrown:
+ * the text and the keyboard already made it, and losing the photos must not
+ * look like the whole delivery failed.
  *
  * @param {TelegramBot} bot - Telegram bot instance.
  * @param {number|string} chatId - Chat to send to.
- * @param {string} text - Message text (HTML), truncated to the caption limit when photos are present.
- * @param {string[]} [photoIds] - Photo file ids; the first one carries the text.
+ * @param {string} text - Message text (HTML), truncated to the 4096 message limit.
+ * @param {string[]} [photoIds] - Photo file ids.
  * @param {Object} [options] - Extra options merged into the send call (e.g. reply_markup).
  * @returns {Promise<Object>} The sent message carrying the text.
  */
 export async function sendMessageWithPhotos(bot, chatId, text, photoIds = [], options = {}) {
     const ids = (photoIds || []).filter(Boolean);
-    if (ids.length === 0) {
-        return bot.sendMessage(chatId, text, { parse_mode: 'HTML', ...options });
+    if (ids.length === 0 || text.length > CAPTION_LIMIT) {
+        const sent = await bot.sendMessage(chatId, truncateCaption(text, MESSAGE_LIMIT), { parse_mode: 'HTML', ...options });
+        if (ids.length) {
+            await sendPhotosAsReply(bot, chatId, ids, sent.message_id)
+                .catch(e => console.error(`Failed to send photos to ${chatId}:`, e.message));
+        }
+        return sent;
     }
 
     const sent = await bot.sendPhoto(chatId, ids[0], {
-        caption: truncateCaption(text),
+        caption: text,
         parse_mode: 'HTML',
         ...options
     });
@@ -546,6 +555,27 @@ export async function sendMessageWithPhotos(bot, chatId, text, photoIds = [], op
     }
 
     return sent;
+}
+
+const CAPTION_LIMIT = 1024;
+const MESSAGE_LIMIT = 4096;
+
+/**
+ * Sends photos as a reply to a message: a single photo on its own, several as
+ * one media group.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number|string} chatId - Chat to send to.
+ * @param {string[]} photoIds - Photo file ids (at least one).
+ * @param {number} replyToId - Message ID to reply to.
+ * @returns {Promise<Object|Object[]>} The sent message(s).
+ */
+function sendPhotosAsReply(bot, chatId, photoIds, replyToId) {
+    const reply_parameters = { message_id: replyToId };
+    if (photoIds.length === 1) {
+        return bot.sendPhoto(chatId, photoIds[0], { reply_parameters });
+    }
+    return bot.sendMediaGroup(chatId, photoIds.map(id => ({ type: 'photo', media: id })), { reply_parameters });
 }
 
 /**

@@ -7,6 +7,7 @@ export const adminSupportSessions = new Map();
 
 /** Telegram caps a media group at 10 items, and the first photo carries the text. */
 const MAX_REPLY_PHOTOS = 10;
+const MAX_QUOTED_MESSAGE = 500;
 
 /** How long to wait for the remaining photos of an album before sending. */
 const ALBUM_DEBOUNCE_MS = 800;
@@ -249,10 +250,13 @@ async function deliverAdminReply(bot, adminId, session) {
         return;
     }
 
-    // Send reply to user
+    // Send reply to user. The quoted question is shortened (before escaping, so
+    // no entity gets split) so that a long one can't push the answer past
+    // Telegram's message limit.
+    const quoted = supportMsg.message ? String(supportMsg.message).trim() : '';
     const userText = t('support.admin_reply_header', {
-        user_message: supportMsg.message && String(supportMsg.message).trim()
-            ? escapeHtml(String(supportMsg.message))
+        user_message: quoted
+            ? escapeHtml(quoted.length > MAX_QUOTED_MESSAGE ? quoted.slice(0, MAX_QUOTED_MESSAGE) + '…' : quoted)
             : t('support.photo_only'),
         admin_message: text ? escapeHtml(text) : t('support.photo_only')
     });
