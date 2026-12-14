@@ -194,10 +194,22 @@ export function registerPostHandlers(bot) {
         if (data === 'post_ai_gen') {
             if (!isAdmin(from.id)) return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
             const session = postSessions.get(from.id);
-            if (!session || session.step !== 'AI_PROMPT' || !session.data.photo_id) {
+            // AI_PROMPT is the single-photo screen; an album stays on IMAGE and
+            // generates from its first photo, which becomes the main one.
+            if (!session || !['AI_PROMPT', 'IMAGE'].includes(session.step) || !session.data.photo_ids?.length) {
                 return bot.answerCallbackQuery(query.id, { text: t('common.error_try_again') }).catch(() => {});
             }
             bot.answerCallbackQuery(query.id).catch(() => {});
+
+            session.data.photo_id = session.data.photo_ids[0];
+            // Park the session while the request runs so a second tap, or more
+            // album photos, can't land on the step being left.
+            session.step = 'AI_GENERATING';
+            if (session.media_timer) {
+                clearTimeout(session.media_timer);
+                delete session.media_timer;
+            }
+            await clearActiveKeyboard(bot, chatId, session);
 
             const statusMsg = await bot.sendMessage(chatId, t('admin.kb.ai_generating'), { parse_mode: 'HTML' });
 
@@ -643,18 +655,23 @@ function buildPhotoIdsColumn(photoIds, mainPhotoId) {
 }
 
 async function showPhotoReceivedOptions(bot, chatId, session) {
+    const hasApiKey = !!q.getSetting.get('OPENAI_API_KEY')?.value || !!process.env.OPENAI_API_KEY;
+
     if (session.data.photo_ids.length > 1) {
         // Still on the IMAGE step — this only offers to move on, so it replaces
-        // the step's live keyboard rather than opening a new view.
+        // the step's live keyboard rather than opening a new view. AI generation
+        // is offered here too and works from the first (main) photo.
         await clearActiveKeyboard(bot, chatId, session);
-        const sent = await bot.sendMessage(chatId, t('admin.post_photo_added', { count: session.data.photo_ids.length }), {
-            reply_markup: makeAdminPostCancelKb(false, false, true)
+        let text = t('admin.post_photo_added', { count: session.data.photo_ids.length });
+        if (hasApiKey) text += '\n\n' + t('admin.kb.ai_album_hint');
+        const sent = await bot.sendMessage(chatId, text, {
+            parse_mode: 'HTML',
+            reply_markup: hasApiKey ? makeAdminPostAIGenKb(true) : makeAdminPostCancelKb(false, false, true)
         });
         session.viewMsgId = sent.message_id;
         return;
     }
 
-    const hasApiKey = !!q.getSetting.get('OPENAI_API_KEY')?.value || !!process.env.OPENAI_API_KEY;
     if (hasApiKey) {
         session.data.photo_id = session.data.photo_ids[0]; // For AI gen
         await goToView(bot, chatId, session, 'AI_PROMPT');

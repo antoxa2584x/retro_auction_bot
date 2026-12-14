@@ -831,13 +831,17 @@ export function makeAdminPostCancelKb(includeSkip = false, isUser = false, inclu
 /**
  * Creates a keyboard with an option to generate description using AI.
  *
+ * @param {boolean} [isAlbum=false] - Several photos were sent: offer "Continue"
+ *   (to the manual description) instead of "Skip".
  * @returns {Object} Inline keyboard object.
  */
-export function makeAdminPostAIGenKb() {
+export function makeAdminPostAIGenKb(isAlbum = false) {
     return {
         inline_keyboard: [
             [{text: t('admin.kb.ai_gen'), callback_data: 'post_ai_gen', style: 'success'}],
-            [{text: t('admin.kb.skip'), callback_data: 'post_skip', style: 'primary'}],
+            isAlbum
+                ? [{text: t('admin.kb.continue'), callback_data: 'post_continue', style: 'primary'}]
+                : [{text: t('admin.kb.skip'), callback_data: 'post_skip', style: 'primary'}],
             [{text: t('common.cancel'), callback_data: 'post_cancel', style: 'danger'}]
         ]
     };

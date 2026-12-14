@@ -23,6 +23,21 @@ export function escapeRegExp(string) {
  * @returns {string} Reconstructed text.
  */
 export function reconstructAuctionText(fullText, newData) {
+    return buildAuctionText({
+        ...newData,
+        full_text: extractDescription(fullText)
+    }, false, true);
+}
+
+/**
+ * Isolates the lot description of an auction post: the header, the technical
+ * lines (min bid, step, end date, auction type, price) and the footer are
+ * stripped, the rest is returned as is.
+ *
+ * @param {string} fullText - The full auction post text.
+ * @returns {string} The description part.
+ */
+export function extractDescription(fullText) {
     const minBidLabel = q.getSetting.get('AUCTION_MIN_BID_TEXT')?.value || t('parse.defaults.min_bid');
     const bidStepLabel = q.getSetting.get('AUCTION_BID_STEP_TEXT')?.value || t('parse.defaults.bid_step');
     const endDateLabel = q.getSetting.get('AUCTION_END_DATE_TEXT')?.value || t('parse.defaults.end_date');
@@ -74,13 +89,7 @@ export function reconstructAuctionText(fullText, newData) {
     // 2. Remove technical lines (min bid, step, end date, auction type, price)
     const filteredLines = lines.filter(line => !isTechLine(line));
 
-    const description = filteredLines.join('\n').trim();
-
-    // 3. Rebuild using buildAuctionText
-    return buildAuctionText({
-        ...newData,
-        full_text: description
-    }, false, true);
+    return filteredLines.join('\n').trim();
 }
 
 /**

@@ -213,6 +213,7 @@
       "ai_edit": "📝 Edit",
       "ai_generating": "⏳ Generating auction details with AI...",
       "ai_received": "🖼 <b>Photo received!</b>\n\nDo you want to generate auction title and description using AI?",
+      "ai_album_hint": "🤖 You can also generate the title and description with AI — it uses the first photo.",
       "ai_generated_title": "🤖 <b>AI Generated:</b>",
       "ai_edit_prompt": "📝 <b>Enter the new auction description:</b>",
       "delete_admin": "🗑 Delete",

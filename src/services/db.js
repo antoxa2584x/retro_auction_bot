@@ -707,6 +707,18 @@ export const q = {
   `),
 
   /**
+   * Retrieves the post texts of the latest auctions published to the channel,
+   * newest first, as style references for AI generation.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getRecentAuctionTexts: db.prepare(`
+    SELECT full_text FROM auctions
+    WHERE full_text IS NOT NULL
+    ORDER BY message_id DESC
+    LIMIT ?
+  `),
+
+  /**
    * Checks if a specific bid amount already exists for an auction.
    * @type {import('better-sqlite3').Statement}
    */

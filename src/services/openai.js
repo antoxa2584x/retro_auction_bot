@@ -1,13 +1,50 @@
 import OpenAI from 'openai';
 import {q} from './db.js';
+import {t} from './i18n.js';
+import {extractDescription} from '../utils/parse.js';
+import {stripHtml} from '../utils/utils.js';
 import fs from 'fs';
 import crypto from 'crypto';
+
+/** How many published lots are shown to the model as the channel's style. */
+const CHANNEL_EXAMPLES = 6;
 
 export function calculateImageHash(photoPath) {
     const fileBuffer = fs.readFileSync(photoPath);
     const hashSum = crypto.createHash('sha256');
     hashSum.update(fileBuffer);
     return hashSum.digest('hex');
+}
+
+/**
+ * Descriptions of the latest lots published to the channel, as plain text.
+ *
+ * The "Lot from ..." poster line is dropped: it is added by the bot, not part
+ * of the description, and would otherwise be copied into the generated text.
+ * Very short descriptions are skipped since they show nothing of the style.
+ *
+ * @returns {string[]}
+ */
+function getChannelExamples() {
+    const posterPrefixes = ['lot_from_subscriber', 'lot_from_verified_subscriber', 'lot_from_admin']
+        .map(key => t(`admin.kb.${key}`, {user: '\u0000'}).split('\u0000')[0].trim());
+
+    const seen = new Set();
+    const examples = [];
+    for (const {full_text} of q.getRecentAuctionTexts.all(CHANNEL_EXAMPLES * 4)) {
+        const text = extractDescription(full_text)
+            .split('\n')
+            .map(line => stripHtml(line))
+            .filter(line => !posterPrefixes.some(p => p && line.startsWith(p)))
+            .join('\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+        if (text.length < 40 || seen.has(text)) continue;
+        seen.add(text);
+        examples.push(text);
+        if (examples.length >= CHANNEL_EXAMPLES) break;
+    }
+    return examples;
 }
 
 export async function generateAuctionDetails(photoPath, locale = 'uk') {
@@ -21,35 +58,39 @@ export async function generateAuctionDetails(photoPath, locale = 'uk') {
     });
 
     const base64Image = fs.readFileSync(photoPath, {encoding: 'base64'});
+    const language = locale === 'uk' ? 'Ukrainian' : 'English';
 
-    const examples = q.getRecentAiTrainingData.all(locale);
     let examplesText = '';
-    if (examples.length > 0) {
-        examplesText = "\nHere are some examples of previous high-quality listings you've created that the user liked and confirmed:\n\n" + 
-            examples.map(ex => `Example:\n${ex.final_text}`).join('\n\n') + "\n\nFollow the style and level of detail from these examples.";
+    const channelExamples = getChannelExamples();
+    if (channelExamples.length > 0) {
+        examplesText += `\n\nLots recently published in the channel. Match their style: tone, wording, how the name is written, structure, length, use of emoji and formatting:\n\n` +
+            channelExamples.map(ex => `---\n${ex}`).join('\n') + '\n---';
+    }
+    const confirmed = q.getRecentAiTrainingData.all(locale);
+    if (confirmed.length > 0) {
+        examplesText += `\n\nGenerated listings the admin approved or corrected. Treat them as the preferred level of detail:\n\n` +
+            confirmed.map(ex => `---\n${ex.final_text}`).join('\n') + '\n---';
     }
 
-    const prompt = `You are creating a short auction listing description for a used gaming console or electronic device based on a photo.
+    const prompt = `You write lot descriptions for a Telegram auction channel that sells retro and used gaming consoles, games, handhelds and other electronics. You get the first photo of the lot.
 
-Analyze the image and generate a listing in this exact format:
+The description is posted as is; the bot adds the price, bid step and end date itself.
 
-Line 1: Full device name (brand + model + color if visible + region if known)
-(blank line)
-Line 2–3: Short condition description (cosmetic condition, visible wear, screen state including yellowing, scratches, etc.)
-Line 4: What is included in the sale.
+Structure:
+- First line: the item name only (brand + model + edition/color; region if it can be told from the box, labels, language or rating stickers). This line becomes the lot title.
+- Blank line.
+- Condition in 1–3 short sentences: what is visible — scratches, scuffs, yellowing, cracks, screen state, box/manual condition.
+- Blank line.
+- What is included, listing only items visible in the photo. If only the device is visible, say that only the device is included.
 
 Rules:
-- Maximum 350 characters total.
-- Use simple clear ${locale === 'uk' ? 'Ukrainian' : 'English'} language.
-- Do NOT invent accessories.
-- Assume region by language or age rating sticker
-- Only include items clearly visible in the photo.
-- If only the device is visible, write: "Only console, no accessories".
-- Mention visible defects (scratches, yellowing, wear).
-- If screens look clean, say: "screens look good".
-- Do not add extra lines or commentary.${examplesText}
+- Write in ${language}, plainly, like a seller in the channel, not like an advertisement. No sales talk, no superlatives, no hashtags, no prices, no delivery or payment terms.
+- Do not invent accessories, functions or a "working" state you cannot see. Mention defects honestly.
+- Plain text only, no Markdown. Maximum 400 characters.
+- If the examples below differ from this structure, follow the examples.
+- If the photo shows no item that could be sold, reply with one short line saying so.
+- Output only the description, nothing else.${examplesText}
 `;
-
 
     const response = await openai.chat.completions.create({
         model: "gpt-4.1-mini", messages: [{
@@ -65,5 +106,5 @@ Rules:
         },],
     });
 
-    return response.choices[0].message.content;
+    return response.choices[0].message.content.trim();
 }
