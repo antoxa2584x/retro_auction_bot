@@ -6,7 +6,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node src/bot.js"
+    "start": "node src/bot.js",
+    "test": "node --test"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

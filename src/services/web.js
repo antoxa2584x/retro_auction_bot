@@ -11,6 +11,7 @@ import { q } from './db.js';
 import { getChannelId, BOT_USERNAME, isUserPostEnabled } from '../config/env.js';
 import { getCurrency } from './i18n.js';
 import { getAuctionLink } from '../utils/utils.js';
+import { decodeEntities } from '../utils/html.js';
 import { logInfo, logError } from './logger.js';
 import { getCategories } from './categories.js';
 
@@ -37,7 +38,9 @@ const GENERIC_TITLE = /^[^\p{L}\p{N}]*(аукціон|аукцион|auction)[^\
 /** Status hashtags occasionally leaked into old titles ("… #активний"). */
 const STATUS_TAG = /#(активний|завершений|active|finished)(?=\s|$)/giu;
 
-const cleanTitle = (title) => (title || '').replace(STATUS_TAG, '').replace(/\s+/g, ' ').trim();
+// Titles of bot-submitted lots keep the HTML entities their sanitized body had
+// ("Tom &amp; Jerry"); the site gets the plain text (decodeEntities, html.js).
+const cleanTitle = (title) => decodeEntities(title || '').replace(STATUS_TAG, '').replace(/\s+/g, ' ').trim();
 
 /** A lot's name for the website, or null for the old posts that have none. */
 function lotTitle(title) {
@@ -84,8 +87,6 @@ function lotPath(id, title) {
  */
 const POST_FOOTER = /^(?:лот від|🟢|🔵|🔸|🕘|♻|🏆|мінімальна ставка|крок ставки|завершення аукціону|виставити свій лот|всі активні аукціони|зробити ставку|щоб зробити ставку)/iu;
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
-
 /**
  * The seller's description from the channel post: the text between the lot's
  * name and the bid terms, without the "🎮 Аукціон!" header or the HTML.
@@ -94,16 +95,16 @@ function lotDescription(fullText, title) {
     const lines = (fullText || '')
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<[^>]+>/g, '')
-        .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e) => ENTITIES[e])
+        .replace(/&nbsp;/gi, ' ')
         .split('\n')
-        .map((l) => l.trim());
+        .map((l) => decodeEntities(l).trim());
     const flat = (s) => s.replace(STATUS_TAG, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
     let i = 0;
     const skipBlank = () => { while (i < lines.length && !lines[i]) i++; };
     skipBlank();
     if (i < lines.length && GENERIC_TITLE.test(cleanTitle(lines[i]))) i++;
     skipBlank();
-    if (i < lines.length && title && flat(lines[i]) === flat(title)) i++;
+    if (i < lines.length && title && flat(lines[i]) === flat(decodeEntities(title))) i++;
     const out = [];
     for (; i < lines.length && !POST_FOOTER.test(lines[i]); i++) out.push(lines[i]);
     return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();

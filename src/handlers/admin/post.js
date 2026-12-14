@@ -34,6 +34,8 @@ import {
     escapeHtml
 } from '../../utils/utils.js';
 import {getCategories} from '../../services/categories.js';
+import {visibleLength} from '../../utils/html.js';
+import {parseAmount, stepPosition} from '../../utils/input.js';
 import fs from 'fs';
 import os from 'os';
 
@@ -136,13 +138,13 @@ export function registerPostHandlers(bot) {
             if (!isAdmin(from.id)) return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
             bot.answerCallbackQuery(query.id).catch(() => {});
             
-            const session = { admin_id: from.id, step: 'IMAGE', data: {}, views: ['IMAGE'], viewMsgId: null };
+            const session = { admin_id: from.id, step: 'IMAGE', data: {}, views: ['IMAGE'], viewMsgId: null, hasCategoryStep: getCategories().length > 0 };
             postSessions.set(from.id, session);
 
             // First step: rendered into the panel message instead of a new one,
             // and with no back button since there is nothing behind it.
             const { text, kb } = POST_VIEWS.IMAGE(session);
-            await bot.editMessageText(text, {
+            await bot.editMessageText(withProgress(session, 'IMAGE', text), {
                 chat_id: chatId,
                 message_id: messageId,
                 parse_mode: 'HTML',
@@ -531,8 +533,9 @@ export async function handlePostInput(bot, msg) {
         case 'AI_EDIT':
             if (text) {
                 const sanitizedText = sanitizeHtml(text);
-                if (sanitizedText.length > 500) {
-                    await bot.sendMessage(chatId, t('admin.error_too_long', { length: sanitizedText.length }), { parse_mode: 'HTML' });
+                const length = visibleLength(sanitizedText);
+                if (length > 500) {
+                    await bot.sendMessage(chatId, t('admin.error_too_long', { length }), { parse_mode: 'HTML' });
                     return true;
                 }
                 // Save edited text for training if it was an AI edit
@@ -549,12 +552,8 @@ export async function handlePostInput(bot, msg) {
 
         case 'MIN_BID':
             if (text) {
-                if (text.includes('.') || text.includes(',')) {
-                    await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
-                    return true;
-                }
-                const val = parseInt(text);
-                if (isNaN(val) || val < 0) {
+                const val = parseAmount(text);
+                if (val === null) {
                     await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
                     return true;
                 }
@@ -570,12 +569,8 @@ export async function handlePostInput(bot, msg) {
 
         case 'STEP':
             if (text) {
-                if (text.includes('.') || text.includes(',')) {
-                    await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
-                    return true;
-                }
-                const val = parseInt(text);
-                if (isNaN(val) || val <= 0) {
+                const val = parseAmount(text);
+                if (val === null || val <= 0) {
                     await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
                     return true;
                 }
@@ -751,11 +746,32 @@ async function renderView(bot, chatId, session) {
     const { text, kb, step = view } = POST_VIEWS[view](session);
     session.step = step;
 
-    const sent = await bot.sendMessage(chatId, text, {
+    const sent = await bot.sendMessage(chatId, withProgress(session, view, text), {
         parse_mode: 'HTML',
         reply_markup: session.views.length > 1 ? withBackButton(kb, 'post_back') : kb
     });
     session.viewMsgId = sent.message_id;
+}
+
+/** The admin wizard's steps, in order; CATEGORY only when categories exist. */
+const POST_ORDER = ['IMAGE', 'TITLE', 'CATEGORY', 'MIN_BID', 'STEP', 'DATE', 'CONTINUOUS', 'CONTACT'];
+
+/** Sub-views shown as part of one of the steps above. */
+const POST_ORDER_ALIASES = {
+    AI_PROMPT: 'TITLE',
+    AI_CONFIRM: 'TITLE',
+    AI_EDIT: 'TITLE',
+    STEP_CUSTOM: 'STEP',
+    CONTACT_MANUAL: 'CONTACT'
+};
+
+/** Prefixes a step prompt with "Step n of total" (see user/post.js). */
+function withProgress(session, view, text) {
+    // Counted from the list as it was when the wizard opened, so the total
+    // doesn't change halfway through if an admin edits the categories.
+    const order = session.hasCategoryStep ? POST_ORDER : POST_ORDER.filter(v => v !== 'CATEGORY');
+    const pos = stepPosition(order, view, POST_ORDER_ALIASES);
+    return pos ? `${t('admin.post_step_progress', pos)}\n${text}` : text;
 }
 
 /**

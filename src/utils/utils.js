@@ -3,6 +3,7 @@ import { q } from '../services/db.js';
 import { t, getCurrency } from '../services/i18n.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { addDays, set } from 'date-fns';
+import { sanitizeHtml, stripHtml, truncateCaption } from './html.js';
 
 /**
  * Generates a direct link to a Telegram channel post.
@@ -202,92 +203,9 @@ export function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
-/**
- * Sanitizes a string containing HTML, allowing only tags supported by Telegram.
- * It also handles common Markdown-to-HTML tags like <p> or <div> by converting them to newlines.
- * 
- * Supported tags: <b>, <i>, <u>, <s>, <a>, <code>, <pre>.
- * 
- * @param {string} html - HTML string to sanitize.
- * @returns {string} Sanitized string.
- */
-export function sanitizeHtml(html) {
-    if (!html) return '';
-
-    // Convert <p>, <div>, <br>, <li> to newlines
-    let text = html
-        .replace(/<(p|div|br|li)[^>]*>/gi, '\n')
-        .replace(/<\/(p|div|li)>/gi, '');
-
-    // Define supported tags
-    const supportedTags = ['b', 'strong', 'i', 'em', 'u', 'ins', 's', 'strike', 'del', 'a', 'code', 'pre'];
-
-    // This regex matches any tag: <(/?)tag( [^>]*)?>
-    // We replace it with either the original tag (if supported) or an empty string/escaped version.
-    // An <a> with no usable href is dropped, and so is its matching </a> — links
-    // don't nest, so one flag is enough to remember what happened to the open tag.
-    let droppedLink = false;
-
-    text = text.replace(/<(\/?)([a-z1-6]+)([^>]*)>/gi, (match, closingSlash, tagName, attributes) => {
-        const lowerTagName = tagName.toLowerCase();
-        
-        // Map common synonyms to Telegram-supported tags
-        let finalTagName = lowerTagName;
-        if (lowerTagName === 'strong') finalTagName = 'b';
-        if (lowerTagName === 'em') finalTagName = 'i';
-        if (lowerTagName === 'ins') finalTagName = 'u';
-        if (lowerTagName === 'strike' || lowerTagName === 'del') finalTagName = 's';
-
-        if (supportedTags.includes(finalTagName)) {
-            if (finalTagName === 'a') {
-                // A closing tag carries no href, so it must be handled before the
-                // href check — otherwise every </a> is stripped and the surviving
-                // <a href> leaves Telegram with an unterminated entity.
-                if (closingSlash) {
-                    if (droppedLink) {
-                        droppedLink = false;
-                        return '';
-                    }
-                    return '</a>';
-                }
-                // For <a> tags, we only allow href attribute
-                const hrefMatch = attributes.match(/href=["']([^"']*)["']/i);
-                if (hrefMatch) {
-                    return `<a href="${hrefMatch[1]}">`;
-                }
-                // If no href, just strip the tag but keep content (handled by returning empty string for tag)
-                droppedLink = true;
-                return '';
-            }
-            return `<${closingSlash}${finalTagName}>`;
-        }
-
-        // If not supported, strip the tag
-        return '';
-    });
-
-    // Cleanup multiple consecutive newlines and leading/trailing whitespace
-    return text.replace(/\n{3,}/g, '\n\n').trim();
-}
-
-/**
- * Strips all HTML tags from a string, leaving only the text content.
- *
- * Used to derive a short plain-text title from the (HTML) auction body. The
- * title is later truncated and embedded raw into other HTML messages, so it
- * must not contain partial/unclosed tags — truncating raw HTML would otherwise
- * cut a tag in half (e.g. a dangling "<b>") and break Telegram's HTML parser.
- *
- * @param {string} html - String possibly containing HTML tags.
- * @returns {string} Plain text with tags removed and whitespace collapsed.
- */
-export function stripHtml(html) {
-    if (!html) return '';
-    return html
-        .replace(/<\/?[a-z1-6]+[^>]*>/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
+// sanitizeHtml / stripHtml live in html.js (no database import, so they can be
+// unit-tested); re-exported here for the existing callers.
+export { sanitizeHtml, stripHtml, decodeEntities } from './html.js';
 
 /**
  * Derives the auction title from the (HTML) auction body.
@@ -421,62 +339,8 @@ export function buildAuctionText(data, includeUserLabel = true, includeSettings 
     return text.trim();
 }
 
-/**
- * Truncates a caption to fit within the character limit (default 1024,
- * Telegram's photo caption limit), while attempting to preserve HTML tags.
- *
- * Note: the user-facing description is already capped at 500 chars on input
- * (see TITLE step in handlers/user/post.js). This limit only acts as a safety
- * net for the fully assembled post (header + description + bid info + footer)
- * so that footer/header text is never cut.
- *
- * @param {string} caption - The caption to truncate.
- * @param {number} [limit=1024] - Character limit.
- * @returns {string} Truncated caption.
- */
-export function truncateCaption(caption, limit = 1024) {
-    if (!caption || caption.length <= limit) return caption;
-
-    // A very simple approach: truncate the string and then close any unclosed tags.
-    // This isn't perfect but covers common cases for this bot.
-    let truncated = caption.substring(0, limit - 3);
-    
-    // Basic fix for split HTML tags at the end of truncation
-    const lastOpen = truncated.lastIndexOf('<');
-    const lastClose = truncated.lastIndexOf('>');
-    if (lastOpen > lastClose) {
-        truncated = truncated.substring(0, lastOpen);
-    }
-
-    truncated += '...';
-
-    // List of tags we care about (based on sanitizeHtml)
-    const tags = ['b', 'strong', 'i', 'em', 'u', 'ins', 's', 'strike', 'del', 'a', 'code', 'pre'];
-    const stack = [];
-    
-    // Simple regex to find all tags
-    const tagRegex = /<(\/?)([a-z1-6]+)([^>]*)>/gi;
-    let match;
-    while ((match = tagRegex.exec(truncated)) !== null) {
-        const isClosing = !!match[1];
-        const tagName = match[2].toLowerCase();
-        
-        if (isClosing) {
-            if (stack.length > 0 && stack[stack.length - 1] === tagName) {
-                stack.pop();
-            }
-        } else {
-            stack.push(tagName);
-        }
-    }
-
-    // Close remaining tags in reverse order
-    while (stack.length > 0) {
-        truncated += `</${stack.pop()}>`;
-    }
-
-    return truncated;
-}
+// Lives in html.js with the other HTML helpers.
+export { truncateCaption } from './html.js';
 
 /**
  * Sends a media group (gallery) as a reply to a main message.
