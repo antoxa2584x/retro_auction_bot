@@ -314,6 +314,8 @@ npm start
 
 Then send `/admin` to your bot to authenticate and finish configuration from the panel.
 
+Run the tests with `npm test` (Node's built-in test runner; each test file uses its own temporary database, so it never touches `auction.sqlite3`).
+
 ---
 
 ## 📜 License

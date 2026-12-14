@@ -19,6 +19,7 @@ import { registerUserPostHandlers, handleUserPostInput, beginUserPost } from './
 import { registerSupportHandlers, handleSupportInput } from './support.js';
 import { registerBanRequestHandlers, handleBanRequestInput } from './ban.js';
 import { isBanned } from '../../services/bans.js';
+import { parseAmount } from '../../utils/input.js';
 import { isAwaitingAdminInput } from '../admin.js';
 import { registerPrefsHandlers, handleAlertsInput } from './prefs.js';
 import { registerRatingHandlers, handleRatingInput, sellerRatingLine } from './ratings.js';
@@ -668,11 +669,16 @@ async function handleUserRestartInput(bot, msg) {
     const chatId = msg.chat.id;
 
     if (session.step === 'PRICE') {
-        if (!text || isNaN(parseInt(text)) || parseInt(text) < 0) {
+        const price = parseAmount(text);
+        if (price === null) {
             await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
             return true;
         }
-        session.data.min_bid = parseInt(text);
+        if (price > Number.MAX_SAFE_INTEGER) {
+            await bot.sendMessage(chatId, t('bid.error_too_high'), { parse_mode: 'HTML' });
+            return true;
+        }
+        session.data.min_bid = price;
         session.step = 'STEP';
         await bot.sendMessage(chatId, t('admin.restart_step_step', { step: session.data.oldStep }), {
             parse_mode: 'HTML',
@@ -682,11 +688,16 @@ async function handleUserRestartInput(bot, msg) {
     }
 
     if (session.step === 'STEP') {
-        if (!text || isNaN(parseInt(text)) || parseInt(text) <= 0) {
+        const step = parseAmount(text);
+        if (step === null || step <= 0) {
             await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
             return true;
         }
-        session.data.step = parseInt(text);
+        if (step > Number.MAX_SAFE_INTEGER) {
+            await bot.sendMessage(chatId, t('bid.error_too_high'), { parse_mode: 'HTML' });
+            return true;
+        }
+        session.data.step = step;
         await goToRestartDurationStep(bot, chatId, session);
         return true;
     }

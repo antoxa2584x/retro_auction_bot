@@ -16,6 +16,8 @@ import { t } from '../../services/i18n.js';
 import { isBanned } from '../../services/bans.js';
 import { buildAuctionText, sanitizeHtml, deriveTitle, truncateCaption, formatPosterLink, escapeHtml } from '../../utils/utils.js';
 import { getCategories } from '../../services/categories.js';
+import { visibleLength } from '../../utils/html.js';
+import { parseAmount, stepPosition } from '../../utils/input.js';
 
 /** @type {Map<number, {step: string, data: any, views: string[], viewMsgId: ?number}>} */
 const userSessions = new Map();
@@ -33,7 +35,7 @@ const userSessions = new Map();
  */
 const USER_POST_VIEWS = {
     IMAGE: () => ({
-        text: t('admin.post_step_img'),
+        text: t('admin.user_post_step_img'),
         kb: makeAdminPostCancelKb(false, true)
     }),
     TITLE: () => ({
@@ -314,8 +316,11 @@ export async function handleUserPostInput(bot, msg) {
         case 'TITLE':
             if (text) {
                 const sanitizedText = sanitizeHtml(text);
-                if (sanitizedText.length > 500) {
-                    await bot.sendMessage(chatId, t('admin.error_too_long', { length: sanitizedText.length }), { parse_mode: 'HTML' });
+                // Counted as Telegram displays it: "<b>" or the "&lt;" an
+                // escaped "<" turns into must not eat into the user's 500.
+                const length = visibleLength(sanitizedText);
+                if (length > 500) {
+                    await bot.sendMessage(chatId, t('admin.error_too_long', { length }), { parse_mode: 'HTML' });
                     return true;
                 }
                 session.data.full_text = sanitizedText;
@@ -327,12 +332,8 @@ export async function handleUserPostInput(bot, msg) {
 
         case 'MIN_BID':
             if (text) {
-                if (text.includes('.') || text.includes(',')) {
-                    await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
-                    return true;
-                }
-                const val = parseInt(text);
-                if (isNaN(val) || val < 0) {
+                const val = parseAmount(text);
+                if (val === null) {
                     await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
                     return true;
                 }
@@ -348,12 +349,8 @@ export async function handleUserPostInput(bot, msg) {
 
         case 'STEP':
             if (text) {
-                if (text.includes('.') || text.includes(',')) {
-                    await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
-                    return true;
-                }
-                const val = parseInt(text);
-                if (isNaN(val) || val <= 0) {
+                const val = parseAmount(text);
+                if (val === null || val <= 0) {
                     await bot.sendMessage(chatId, t('admin.invalid_number'), { parse_mode: 'HTML' });
                     return true;
                 }
@@ -475,7 +472,8 @@ async function startSession(bot, chatId, from) {
         first_name: from.first_name || null,
         last_name: from.last_name || null
     };
-    const session = { step: 'IMAGE', data, views: [], viewMsgId: null };
+    // Snapshot for the step counter, so its total can't change mid-wizard.
+    const session = { step: 'IMAGE', data, views: [], viewMsgId: null, hasCategoryStep: getCategories().length > 0 };
     userSessions.set(from.id, session);
     await goToView(bot, chatId, session, 'IMAGE');
 }
@@ -540,11 +538,27 @@ async function renderView(bot, chatId, session) {
     const { text, kb, step = view } = USER_POST_VIEWS[view](session);
     session.step = step;
 
-    const sent = await bot.sendMessage(chatId, text, {
+    const sent = await bot.sendMessage(chatId, withProgress(session, view, text), {
         parse_mode: 'HTML',
         reply_markup: session.views.length > 1 ? withBackButton(kb, 'user_post_back') : kb
     });
     session.viewMsgId = sent.message_id;
+}
+
+/** The user wizard's steps, in order; CATEGORY only when categories exist. */
+const USER_POST_ORDER = ['IMAGE', 'TITLE', 'CATEGORY', 'MIN_BID', 'STEP', 'DURATION', 'TIME', 'CONTINUOUS'];
+
+/**
+ * Prefixes a step prompt with "Step n of total", counted from the steps this
+ * user actually goes through. The numbers used to be hard-coded in the
+ * translations and drifted (1/6 … 4/6, then 5/7 … 7/7).
+ */
+function withProgress(session, view, text) {
+    const order = session.hasCategoryStep
+        ? USER_POST_ORDER
+        : USER_POST_ORDER.filter(v => v !== 'CATEGORY');
+    const pos = stepPosition(order, view, { STEP_CUSTOM: 'STEP' });
+    return pos ? `${t('admin.post_step_progress', pos)}\n${text}` : text;
 }
 
 /**

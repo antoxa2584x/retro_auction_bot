@@ -6,6 +6,7 @@ import { q } from './db.js';
 import { t, getCurrency } from './i18n.js';
 import { deliver } from './prefs.js';
 import { isBanned } from './bans.js';
+import { decodeEntities } from '../utils/html.js';
 import { getAuctionLink, escapeHtml } from '../utils/utils.js';
 import { BOT_USERNAME } from '../config/env.js';
 
@@ -42,7 +43,8 @@ export function findAlertRecipients(auction) {
         }
     }
 
-    const title = String(auction.title || '').toLocaleLowerCase();
+    // Titles are stored HTML-escaped ("Tom &amp; Jerry"); match what people see.
+    const title = decodeEntities(String(auction.title || '')).toLocaleLowerCase();
     for (const { user_id, keyword } of q.getAllAlertKeywords.all()) {
         if (recipients.has(user_id)) continue;
         if (title.includes(keyword)) recipients.set(user_id, { keyword });

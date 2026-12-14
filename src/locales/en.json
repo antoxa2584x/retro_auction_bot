@@ -141,16 +141,16 @@
     "no_auctions_in_db": "No auctions in the database yet 📭",
     "not_set": "Not set",
     "post_new": "➕ Post New Auction",
-    "post_step_img": "🖼 <b>Step 1/6: Image</b>\n\nSend an image for the auction, or click skip if you only want text.",
-    "post_step_title": "📝 <b>Step 2/6: Title & Description</b>\n\nEnter the title and description for the auction (HTML supported).\n\n<b>The first line</b> is the lot title: briefly state what the item is (e.g. <i>Sony PSP-3000, Japanese version</i>). The following lines are the detailed description.\n\n💡 Add hashtags to the description so the lot is easier to find, e.g.: #game #psp #console #japan #retro #cartridge\n\nDelivery and payment terms are agreed with the buyer individually. It is forbidden to specify such terms in the auction description.",
-    "post_step_min_bid": "💰 <b>Step 3/6: Minimum Bid</b>\n\nEnter the starting price (number only).",
+    "post_step_img": "🖼 <b>Image</b>\n\nSend an image for the auction, or click skip if you only want text.",
+    "post_step_title": "📝 <b>Title & Description</b>\n\nEnter the title and description for the auction (HTML supported).\n\n<b>The first line</b> is the lot title: briefly state what the item is (e.g. <i>Sony PSP-3000, Japanese version</i>). The following lines are the detailed description.\n\n💡 Add hashtags to the description so the lot is easier to find, e.g.: #game #psp #console #japan #retro #cartridge\n\nDelivery and payment terms are agreed with the buyer individually. It is forbidden to specify such terms in the auction description.",
+    "post_step_min_bid": "💰 <b>Minimum Bid</b>\n\nEnter the starting price (number only).",
     "post_step_category": "🏷 <b>Category</b>\n\nPick the lot's category — buyers use it to find the lot on the website.",
     "category_line": "🏷 Category: <b>{{category}}</b>",
-    "post_step_step": "📈 <b>Step 4/6: Bid Step</b>\n\nSelect a bid step or enter a custom value.",
-    "post_step_end": "📅 <b>Step 5/7: Auction Duration</b>\n\nChoose the number of days for the auction duration.",
-    "post_step_time": "🕒 <b>Step 6/7: End Time</b>\n\nChoose the hour when the auction should end on the last day.",
-    "post_step_continuous": "⏳ <b>Step 7/7: Continuous Auction</b>\n\nIf enabled, every bid placed within the last {{min}} minutes of the auction will extend it by another {{min}} minutes.",
-    "post_step_contact": "👤 <b>Step 7/7: Contact Nickname</b>\n\nSelect a contact nickname to connect with the winner. Current value from settings: <b>{{default}}</b>",
+    "post_step_step": "📈 <b>Bid Step</b>\n\nSelect a bid step or enter a custom value.",
+    "post_step_end": "📅 <b>Auction Duration</b>\n\nChoose the number of days for the auction duration.",
+    "post_step_time": "🕒 <b>End Time</b>\n\nChoose the hour when the auction should end on the last day.",
+    "post_step_continuous": "⏳ <b>Continuous Auction</b>\n\nIf enabled, every bid placed within the last {{min}} minutes of the auction will extend it by another {{min}} minutes.",
+    "post_step_contact": "👤 <b>Contact Nickname</b>\n\nSelect a contact nickname to connect with the winner. Current value from settings: <b>{{default}}</b>",
     "post_confirm": "📦 <b>Confirm Auction</b>\n\n{{full_text}}\n\nMin Bid: <b>{{min_bid}} {{cur}}</b>\nStep: <b>{{step}} {{cur}}</b>\nEnds at: <b>{{end_at}}</b>\nContinuous: <b>{{continuous}}</b>",
     "post_restart_request": "🔄 User <a href=\"{{user_href}}\">{{name}}</a> requests to restart auction:\n\n<a href=\"{{link}}\">{{title}}</a>\n\n💰 Start price: <b>{{price}} {{cur}}</b>\n📈 Step: <b>{{step}} {{cur}}</b>\n📅 Duration: <b>{{duration}} days</b>\n🕒 Time: <b>{{time}}:00</b>",
     "post_restart_approved": "✅ Restart request for auction \"{{title}}\" approved! New end date: {{date}}",
@@ -287,7 +287,9 @@
     "wm_error_too_large": "❌ The file is too large. Maximum size: {{max}} MB.",
     "wm_error_upload": "❌ Could not save the watermark: {{error}}",
     "wm_saved": "✅ Watermark saved ({{width}}×{{height}} px).",
-    "wm_warn_no_alpha": "⚠️ This PNG has no transparent areas, so it will cover the photo as a solid rectangle."
+    "wm_warn_no_alpha": "⚠️ This PNG has no transparent areas, so it will cover the photo as a solid rectangle.",
+    "post_step_progress": "<i>Step {{n}} of {{total}}</i>",
+    "user_post_step_img": "🖼 <b>Photos</b>\n\nSend photos of the lot: one, or an album (up to 11). The first photo becomes the main one."
   },
   "support": {
     "welcome": "📍 <b>Contact Admin</b>\n\nWrite your message to the administrator. You can also attach photos — send them with your text as the caption.\n\nWe will answer you as soon as possible.",
@@ -449,7 +451,8 @@
     "kb": {
       "contact_seller": "💬 Contact the seller",
       "open_winner": "👤 Open winner profile",
-      "open_winner_named": "👤 {{name}}"
+      "open_winner_named": "👤 {{name}}",
+      "contact_winner": "💬 Message the winner"
     },
     "admin_finished_digest_header": "🏁 <b>Auctions finished: {{count}}</b>",
     "admin_digest_sold": "📦 <a href=\"{{link}}\">{{title}}</a> — <b>{{price}} {{cur}}</b>\n👤 {{mention}} (ID: {{user_id}})",
@@ -458,7 +461,9 @@
     "admin_finished_notify": "🏆🏆🏆 <b>SOLD — YOU HAVE A WINNER!</b>\n➖➖➖➖➖➖➖➖➖➖\n📦 Item: <a href=\"{{link}}\">{{title}}</a>\n💰 Price: <b>{{price}} {{cur}}</b>\n👤 Winner: {{mention}} (ID: {{user_id}})\n➖➖➖➖➖➖➖➖➖➖\n✅ Contact the winner to arrange payment and delivery.",
     "admin_finished_notify_other": "🏁 <b>Auction finished — sold.</b>\n\n📦 Item: <a href=\"{{link}}\">{{title}}</a>\n💰 Price: <b>{{price}} {{cur}}</b>\n👤 Winner: {{mention}} (ID: {{user_id}})",
     "admin_no_bids_notify": "🏁 <b>Auction finished without bids.</b>\n\n📦 Item: <a href=\"{{link}}\">{{title}}</a>",
-    "reminder_30m": "⏳ <b>The auction <a href=\"{{link}}\">\"{{title}}\"</a> ends in 30 minutes!</b>\nCurrent price: <b>{{price}} {{cur}}</b>\n\nDon't miss your chance!"
+    "reminder_30m": "⏳ <b>The auction <a href=\"{{link}}\">\"{{title}}\"</a> ends in 30 minutes!</b>\nCurrent price: <b>{{price}} {{cur}}</b>\n\nDon't miss your chance!",
+    "seller_sold_notify": "🏆 <b>Your lot has sold!</b>\n\n📦 <a href=\"{{link}}\">{{title}}</a>\n💰 Final price: <b>{{price}} {{cur}}</b>\n👤 Winner: {{mention}}\n\nContact the winner to arrange payment and delivery.",
+    "seller_no_bids_notify": "🏁 <b>Your lot ended without bids.</b>\n\n📦 <a href=\"{{link}}\">{{title}}</a>\n\nYou can request a restart in /my."
   },
   "parse": {
     "error": "Could not find minimum bid, step, or end time",
