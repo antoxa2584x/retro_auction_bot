@@ -137,6 +137,30 @@ async function flushAdminDigest(bot, adminId) {
 }
 
 /**
+ * Tells a user who submitted a lot how it ended. Admins who posted their own
+ * lot already get the loud "sold" / "no bids" notice above, so only a seller
+ * outside the admin list is messaged here; until now such a seller had to
+ * watch the channel to find out their lot had closed.
+ *
+ * Never throws: a seller who blocked the bot must not stop the close.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {Object} row - The closed auction row.
+ * @param {Array<{user_id: number}>} admins - Current admins.
+ * @param {string} text - Rendered notification.
+ * @param {Object} [replyMarkup] - Optional keyboard (e.g. a button to the winner).
+ */
+async function notifySeller(bot, row, admins, text, replyMarkup) {
+    const sellerId = row.creator_id;
+    if (!sellerId || admins.some(a => a.user_id === sellerId)) return;
+    try {
+        await sendWithProfileButton(bot, sellerId, text, replyMarkup, row.photo_id);
+    } catch (e) {
+        console.error(`Failed to notify seller ${sellerId}:`, e.message);
+    }
+}
+
+/**
  * Sends the "you won" message, with a button to the seller when the auction's
  * contact is a user known only by id (see profileButtonKb).
  *
@@ -599,6 +623,9 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                     return sendWithProfileButton(bot, admin.user_id, ownerNotifyText, winnerKb)
                         .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message));
                 }));
+
+                await notifySeller(bot, freshRow, admins, t('scheduler.seller_sold_notify', notifyVars),
+                    profileButtonKb(freshRow.leader_id, t('scheduler.kb.contact_winner')));
             }
         } catch (e) {
             console.error('Error closing auction with winner:', e.message);
@@ -634,6 +661,8 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
                     return bot.sendMessage(admin.user_id, adminNotifyText, { parse_mode: 'HTML' })
                         .catch(e => console.error(`Failed to notify admin ${admin.user_id}:`, e.message));
                 }));
+
+                await notifySeller(bot, freshRow, admins, t('scheduler.seller_no_bids_notify', noBidsVars));
             }
         } catch (e) {
             console.error('Error closing auction without winner:', e.message);

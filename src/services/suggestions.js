@@ -9,6 +9,7 @@
 import { q } from './db.js';
 import { t, getCurrency } from './i18n.js';
 import { escapeHtml } from '../utils/utils.js';
+import { decodeEntities } from '../utils/html.js';
 
 /** Share of the new title's word weight a past lot must cover to count as similar. */
 const MIN_SCORE = 0.5;
@@ -33,7 +34,8 @@ const STOPWORDS = new Set([
  * @returns {Set<string>}
  */
 export function tokenize(title) {
-    const words = String(title || '').toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u);
+    // Stored titles are HTML-escaped ("Tom &amp; Jerry"): split what people see.
+    const words = decodeEntities(String(title || '')).toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u);
     return new Set(words.filter(w => w && !STOPWORDS.has(w) && (w.length > 1 || /\d/.test(w))));
 }
 
@@ -152,6 +154,11 @@ export function formatCategoryHint(suggestions) {
     return '\n\n' + t('admin.suggest_category', { category: escapeHtml(suggestions.category) });
 }
 
+/** A plain-text title cut to 60 characters for the hint. */
+function shortTitle(title) {
+    return title.length > 60 ? title.slice(0, 59) + '…' : title;
+}
+
 /**
  * Block appended to the minimum-bid prompt, or '' with nothing to suggest.
  *
@@ -164,7 +171,7 @@ export function formatMinBidHint(suggestions) {
     const cur = getCurrency();
     const range = s.low === s.high ? `${s.low}` : `${s.low}–${s.high}`;
     const lines = s.examples.map(m => t('admin.suggest_min_bid_example', {
-        title: escapeHtml(m.title.length > 60 ? m.title.slice(0, 59) + '…' : m.title),
+        title: escapeHtml(shortTitle(decodeEntities(m.title))),
         price: m.min_bid,
         cur,
         mark: m.sold ? '✅' : '❌'
