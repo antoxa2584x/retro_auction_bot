@@ -146,6 +146,9 @@
     "post_step_min_bid": "💰 <b>Step 3/6: Minimum Bid</b>\n\nEnter the starting price (number only).",
     "post_step_category": "🏷 <b>Category</b>\n\nPick the lot's category — buyers use it to find the lot on the website.",
     "category_line": "🏷 Category: <b>{{category}}</b>",
+    "suggest_category": "💡 Similar lots were in <b>{{category}}</b> — it is marked with ⭐ below.",
+    "suggest_min_bid": "💡 <b>{{count}}</b> similar lots that sold started at {{range}} {{cur}}. Suggested start: <b>{{amount}} {{cur}}</b>",
+    "suggest_min_bid_example": "• {{mark}} {{title}} — start {{price}} {{cur}}",
     "post_step_step": "📈 <b>Step 4/6: Bid Step</b>\n\nSelect a bid step or enter a custom value.",
     "post_step_end": "📅 <b>Step 5/7: Auction Duration</b>\n\nChoose the number of days for the auction duration.",
     "post_step_time": "🕒 <b>Step 6/7: End Time</b>\n\nChoose the hour when the auction should end on the last day.",
@@ -189,6 +192,7 @@
     "undo_bid_success": "Last bid removed. New price: {{price}} {{cur}}",
     "undo_bid_no_bids": "No more bids to remove.",
     "kb": {
+      "use_min_bid": "⭐ Start at {{amount}} {{cur}}",
       "yes": "Yes",
       "no": "No",
       "view_finished": "🏁 View finished",

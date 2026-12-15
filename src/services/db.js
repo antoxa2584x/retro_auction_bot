@@ -1213,6 +1213,13 @@ export const q = {
   addAlertKeyword: db.prepare(`INSERT OR IGNORE INTO alert_keywords (user_id, keyword) VALUES (?, ?)`),
   removeAlertKeyword: db.prepare(`DELETE FROM alert_keywords WHERE user_id = ? AND keyword = ?`),
   countAlertKeywords: db.prepare(`SELECT COUNT(*) AS count FROM alert_keywords WHERE user_id = ?`),
+
+  // Past lots the posting wizards suggest a category and starting bid from
+  getSuggestionHistory: db.prepare(`
+    SELECT title, category, min_bid, status, leader_id IS NOT NULL AS sold
+    FROM auctions
+    WHERE title IS NOT NULL AND title <> ''
+  `),
   getAllAlertKeywords: db.prepare(`SELECT user_id, keyword FROM alert_keywords`),
 
   // Ratings

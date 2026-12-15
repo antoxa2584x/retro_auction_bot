@@ -16,6 +16,14 @@ import { t } from '../../services/i18n.js';
 import { isBanned } from '../../services/bans.js';
 import { buildAuctionText, sanitizeHtml, deriveTitle, truncateCaption, formatPosterLink, escapeHtml } from '../../utils/utils.js';
 import { getCategories } from '../../services/categories.js';
+import {
+    buildSuggestions,
+    categorySuggestionRow,
+    formatCategoryHint,
+    formatMinBidHint,
+    minBidSuggestionRow,
+    prependRow
+} from '../../services/suggestions.js';
 
 /** @type {Map<number, {step: string, data: any, views: string[], viewMsgId: ?number}>} */
 const userSessions = new Map();
@@ -41,12 +49,15 @@ const USER_POST_VIEWS = {
         kb: makeAdminPostCancelKb(false, true)
     }),
     CATEGORY: (session) => ({
-        text: t('admin.post_step_category'),
-        kb: makeCategoryKb(session.data.category_options, 'user_post_cat', 'user_post_cancel')
+        text: t('admin.post_step_category') + formatCategoryHint(session.suggestions),
+        kb: prependRow(
+            makeCategoryKb(session.data.category_options, 'user_post_cat', 'user_post_cancel'),
+            categorySuggestionRow(session.suggestions, session.data.category_options, 'user_post_cat')
+        )
     }),
-    MIN_BID: () => ({
-        text: t('admin.post_step_min_bid'),
-        kb: makeAdminPostCancelKb(false, true)
+    MIN_BID: (session) => ({
+        text: t('admin.post_step_min_bid') + formatMinBidHint(session.suggestions),
+        kb: prependRow(makeAdminPostCancelKb(false, true), minBidSuggestionRow(session.suggestions, 'user_post_minbid'))
     }),
     STEP: () => ({
         text: t('admin.post_step_step'),
@@ -162,6 +173,16 @@ export function registerUserPostHandlers(bot) {
             if (!category) return;
             session.data.category = category;
             await goToView(bot, chatId, session, 'MIN_BID');
+        }
+
+        const minBidMatch = data.match(/^user_post_minbid:(d+)$/);
+        if (minBidMatch) {
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            const session = userSessions.get(from.id);
+            if (!session || session.step !== 'MIN_BID') return;
+
+            session.data.min_bid = parseInt(minBidMatch[1], 10);
+            await goToView(bot, chatId, session, 'STEP');
         }
 
         if (data === 'user_post_skip' || data === 'user_post_continue') {
@@ -489,6 +510,8 @@ async function startSession(bot, chatId, from) {
  */
 async function goToCategoryOrMinBid(bot, chatId, session) {
     const options = getCategories();
+    // Hints from similar past lots, worked out once per title.
+    session.suggestions = buildSuggestions(session.data.title, options);
     if (options.length === 0) {
         delete session.data.category;
         await goToView(bot, chatId, session, 'MIN_BID');
