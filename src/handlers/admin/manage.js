@@ -633,8 +633,9 @@ export function registerManageHandlers(bot) {
             // Hoisted so the catch below can report which channel message was left
             // orphaned when a step after the send fails.
             let sentMsg = null;
+            let channelId = null;
             try {
-                const channelId = getChannelId();
+                channelId = getChannelId();
                 const auctionPost = buildAuctionText({ ...p, end_at: endDate.toISOString() });
 
                 const photoIds = p.photo_ids ? p.photo_ids.split(',') : [];
@@ -705,6 +706,26 @@ export function registerManageHandlers(bot) {
                 await bot.sendMessage(p.user_id, t('admin.pending_auction_approved')).catch(() => {});
                 await sendPendingQueue(bot, chatId).catch(e => console.error('Failed to show pending queue:', e.message));
             } catch (e) {
+                if (posted) {
+                    // The auction is live and its row stored; what failed was a
+                    // follow-up — the gallery send, usually a dropped connection.
+                    // It runs before the close timer and the alerts, so finish
+                    // those here and report the approval as the success it is.
+                    logWarn('auction_post_followup_failed', {
+                        source: 'pending_approval',
+                        pending_id: Number(id),
+                        creator_id: p.user_id,
+                        channel_id: channelId,
+                        channel_message_id: sentMsg.message_id,
+                        error: e
+                    });
+                    scheduleClose(bot, channelId, sentMsg.message_id, endDate);
+                    notifyNewAuction(bot, channelId, sentMsg.message_id);
+                    await bot.answerCallbackQuery(query.id, { text: t('admin.pending_auction_alert_approved') }).catch(() => {});
+                    await bot.sendMessage(p.user_id, t('admin.pending_auction_approved')).catch(() => {});
+                    await sendPendingQueue(bot, chatId).catch(err => console.error('Failed to show pending queue:', err.message));
+                    return;
+                }
                 console.error(e);
                 // `posted` only covers the insert. If the send succeeded but the
                 // insert (or anything before it) threw, the post is live in the
@@ -719,10 +740,8 @@ export function registerManageHandlers(bot) {
                     orphaned_channel_post: Boolean(sentMsg) && !posted,
                     error: e
                 });
-                // Roll the claim back only if nothing was actually posted, so the
-                // admin can retry. If the post already landed, leave it 'approved'
-                // to avoid a duplicate on retry.
-                if (!posted) q.updatePendingAuctionStatus.run('pending', id);
+                // No auction row: roll the claim back so the admin can retry.
+                q.updatePendingAuctionStatus.run('pending', id);
                 await bot.answerCallbackQuery(query.id, { text: "Error: " + e.message }).catch(() => {});
             }
         }
