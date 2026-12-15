@@ -396,6 +396,8 @@ export function registerPostHandlers(bot) {
             // Hoisted so the catch below can report which channel message was left
             // orphaned when a step after the send fails.
             let sentMsg = null;
+            // Whether followers were alerted, so the catch can alert them only once.
+            let announced = false;
             try {
                 const auctionPost = buildAuctionText({
                     ...sessionData,
@@ -475,6 +477,7 @@ export function registerPostHandlers(bot) {
                 scheduleClose(bot, channelId, sentMsg.message_id, sessionData.end_at);
                 // Detached: alerting followers must not hold up the admin.
                 notifyNewAuction(bot, channelId, sentMsg.message_id);
+                announced = true;
 
                 postSessions.delete(from.id);
                 await bot.editMessageText(t('admin.post_success'), {
@@ -498,6 +501,8 @@ export function registerPostHandlers(bot) {
                     });
                     // Ensure the close timer exists even if the failure came before it.
                     scheduleClose(bot, channelId, sentMsg.message_id, sessionData.end_at);
+                    // Alerts aren't idempotent, so only when the failure came before them.
+                    if (!announced) notifyNewAuction(bot, channelId, sentMsg.message_id);
                     postSessions.delete(from.id);
                     await bot.editMessageText(t('admin.post_success'), {
                         chat_id: chatId,
