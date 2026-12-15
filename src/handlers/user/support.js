@@ -27,6 +27,19 @@ async function beginSupport(bot, chatId) {
 }
 
 /**
+ * Drops an open support message without sending it, for when the user has
+ * since opened another prompt that their next text is meant for.
+ *
+ * @param {number} chatId - The user's private chat.
+ */
+export function endSupportSession(chatId) {
+    const session = supportSessions.get(chatId);
+    if (!session) return;
+    if (session.timer) clearTimeout(session.timer);
+    supportSessions.delete(chatId);
+}
+
+/**
  * Registers support-related handlers.
  * 
  * @param {TelegramBot} bot - Telegram bot instance.

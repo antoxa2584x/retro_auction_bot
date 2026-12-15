@@ -4,10 +4,11 @@ import { isAdminUser } from '../../services/bans.js';
 import { getRatingTarget, formatRatingSummary, MAX_RATING_COMMENT_LENGTH } from '../../services/ratings.js';
 import { escapeHtml, getAuctionLink } from '../../utils/utils.js';
 import { makeRateButton } from '../../utils/keyboards.js';
+import { endSupportSession } from './support.js';
 
 /**
  * Users who just rated and may add a comment.
- * @type {Map<number, {chatId: number, msgId: number, rateeId: number, role: string, score: number, promptChatId: number, promptMsgId: number, startedAt: number}>}
+ * @type {Map<number, {chatId: number, msgId: number, rateeId: number, role: string, score: number, promptChatId: number, promptMsgId: number, startedAt: number, timer: NodeJS.Timeout}>}
  */
 const ratingSessions = new Map();
 
@@ -168,7 +169,15 @@ export function registerRatingHandlers(bot) {
             }
             if (origin) await refreshRateButton(bot, chatId, origin, a, from.id);
 
-            ratingSessions.set(from.id, {
+            // A rating still waiting for its comment is finished without one,
+            // or its ratee would never hear of it.
+            const previous = takeSession(from.id);
+            if (previous) await finishRating(bot, from.id, previous, null);
+            // The comment prompt is the newest thing the user opened, so their
+            // next text is the comment, not a support message left open earlier.
+            endSupportSession(chatId);
+
+            const session = {
                 chatId: targetChatId,
                 msgId: targetMsgId,
                 rateeId: target.rateeId,
@@ -177,7 +186,15 @@ export function registerRatingHandlers(bot) {
                 promptChatId: chatId,
                 promptMsgId: message.message_id,
                 startedAt: Date.now()
-            });
+            };
+            // A rater who walks away without commenting or skipping still gets
+            // the rating through to the ratee once the window closes.
+            session.timer = setTimeout(() => {
+                if (ratingSessions.get(from.id) !== session) return;
+                takeSession(from.id);
+                finishRating(bot, from.id, session, null).catch(() => {});
+            }, COMMENT_WINDOW_MS);
+            ratingSessions.set(from.id, session);
 
             await bot.answerCallbackQuery(query.id, { text: t('rating.saved_alert') }).catch(() => {});
             await bot.editMessageText(t('rating.comment_prompt', { max: MAX_RATING_COMMENT_LENGTH }), {
@@ -191,8 +208,7 @@ export function registerRatingHandlers(bot) {
 
         if (data === 'rate_skip') {
             await bot.answerCallbackQuery(query.id).catch(() => {});
-            const session = ratingSessions.get(from.id);
-            ratingSessions.delete(from.id);
+            const session = takeSession(from.id);
             if (session) await finishRating(bot, from.id, session, null);
             else await bot.deleteMessage(chatId, message.message_id).catch(() => {});
             return;
@@ -216,10 +232,9 @@ export function registerRatingHandlers(bot) {
 export async function handleRatingInput(bot, msg) {
     const session = ratingSessions.get(msg.from.id);
     if (!session) return false;
-    if (Date.now() - session.startedAt > COMMENT_WINDOW_MS) {
-        ratingSessions.delete(msg.from.id);
-        return false;
-    }
+    // The window's timer finishes the rating; this only covers a message that
+    // arrives just before it fires.
+    if (Date.now() - session.startedAt > COMMENT_WINDOW_MS) return false;
 
     const comment = msg.text?.trim();
     if (!comment) {
@@ -233,10 +248,24 @@ export async function handleRatingInput(bot, msg) {
 
     // Consumed before any await so a quick second message isn't taken as a
     // second comment.
-    ratingSessions.delete(msg.from.id);
+    takeSession(msg.from.id);
     q.setRatingComment.run(comment, session.chatId, session.msgId, msg.from.id, session.rateeId);
     await finishRating(bot, msg.from.id, session, comment);
     return true;
+}
+
+/**
+ * Removes the user's open comment session, if any, and stops its timer.
+ *
+ * @param {number} userId
+ * @returns {Object|undefined} The session that was open.
+ */
+function takeSession(userId) {
+    const session = ratingSessions.get(userId);
+    if (!session) return undefined;
+    clearTimeout(session.timer);
+    ratingSessions.delete(userId);
+    return session;
 }
 
 /**
