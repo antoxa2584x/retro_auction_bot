@@ -12,7 +12,7 @@ import {
     withBackButton
 } from '../../utils/keyboards.js';
 import {getChannelId, getContactNickname, TZ} from "../../config/env.js";
-import {logError} from '../../services/logger.js';
+import {logError, logWarn} from '../../services/logger.js';
 import {verifyAuctionStored} from '../../services/diagnostics.js';
 import {attachAuctionKeyboard} from '../../utils/publish.js';
 import {formatInTimeZone} from 'date-fns-tz';
@@ -462,6 +462,29 @@ export function registerPostHandlers(bot) {
                 });
                 await sendAdminPanel(bot, chatId, false);
             } catch (e) {
+                if (posted) {
+                    // The auction is live and its row stored; what failed was a
+                    // follow-up (gallery, or the admin's own success screen —
+                    // usually a dropped connection). Reporting "try again" here
+                    // left the confirm screen up and invited a duplicate post.
+                    logWarn('auction_post_followup_failed', {
+                        source: 'admin_post',
+                        creator_id: from.id,
+                        channel_id: channelId,
+                        channel_message_id: sentMsg.message_id,
+                        error: e
+                    });
+                    // Ensure the close timer exists even if the failure came before it.
+                    scheduleClose(bot, channelId, sentMsg.message_id, sessionData.end_at);
+                    postSessions.delete(from.id);
+                    await bot.editMessageText(t('admin.post_success'), {
+                        chat_id: chatId,
+                        message_id: messageId,
+                        parse_mode: 'HTML'
+                    }).catch(() => bot.sendMessage(chatId, t('admin.post_success'), { parse_mode: 'HTML' }).catch(() => {}));
+                    await sendAdminPanel(bot, chatId, false).catch(() => {});
+                    return;
+                }
                 console.error('Failed to post auction:', e);
                 // `posted` only covers the insert. If the send succeeded but the
                 // insert (or anything before it) threw, the post is live in the
@@ -476,13 +499,7 @@ export function registerPostHandlers(bot) {
                     orphaned_channel_post: Boolean(sentMsg) && !posted,
                     error: e
                 });
-                if (posted) {
-                    // Auction is already live in the channel; the failure was in a
-                    // follow-up step (gallery / panel). Don't allow a re-post.
-                    postSessions.delete(from.id);
-                } else {
-                    session.posting = false; // nothing posted yet — allow retry
-                }
+                session.posting = false; // no auction row yet — allow retry
                 await bot.sendMessage(chatId, t('common.error_try_again') + ': ' + e.message, { parse_mode: 'HTML' });
             }
         }
