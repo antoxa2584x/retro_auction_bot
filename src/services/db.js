@@ -181,6 +181,7 @@ db.exec(`
         explanation TEXT,
         status TEXT DEFAULT 'pending', -- pending, approved, declined
         handled_by INTEGER,
+        decline_reason TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         handled_at DATETIME
     );
@@ -347,6 +348,12 @@ for (const m of adminMigrations) {
         console.log(`Migrating: Adding column ${m.name} to admins table`);
         db.exec(`ALTER TABLE admins ADD COLUMN ${m.name} ${m.type}`);
     }
+}
+
+const banRequestColumnNames = db.prepare("PRAGMA table_info(ban_requests)").all().map(c => c.name);
+if (!banRequestColumnNames.includes('decline_reason')) {
+    console.log('Migrating: Adding column decline_reason to ban_requests table');
+    db.exec('ALTER TABLE ban_requests ADD COLUMN decline_reason TEXT');
 }
 
 const pendingColumns = db.prepare("PRAGMA table_info(pending_auctions)").all();
@@ -1107,12 +1114,13 @@ export const q = {
   /**
    * Settles a request. Only a pending one can be settled, so two admins acting
    * at once can't both confirm or decline it: `changes === 0` means another
-   * admin got there first.
+   * admin got there first. Params: status, handled_by, decline_reason (null
+   * unless declined with a reason), id.
    * @type {import('better-sqlite3').Statement}
    */
   settleBanRequest: db.prepare(`
     UPDATE ban_requests
-       SET status = ?, handled_by = ?, handled_at = CURRENT_TIMESTAMP
+       SET status = ?, handled_by = ?, decline_reason = ?, handled_at = CURRENT_TIMESTAMP
      WHERE id = ? AND status = 'pending'
   `),
 

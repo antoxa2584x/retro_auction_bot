@@ -5,12 +5,13 @@ import { registerManageHandlers, sendAdminPanel, isAwaitingRejectReason } from '
 import { registerPostHandlers, handlePostInput, postSessions } from './admin/post.js';
 import { registerBroadcastHandlers, handleBroadcastInput, broadcastSessions } from './admin/broadcast.js';
 import { registerAdminSupportHandlers, handleAdminSupportInput, adminSupportSessions } from './admin/support.js';
-import { registerBanHandlers, handleAdminBanInput, banAddSessions } from './admin/bans.js';
+import { registerBanHandlers, handleAdminBanInput, banAddSessions, banDeclineSessions } from './admin/bans.js';
 import { t } from '../services/i18n.js';
 
 /**
  * Whether the user is an admin in the middle of a typed-input flow (reject
- * reason, posting, broadcast, support reply, ban by ID, a setting). Every
+ * reason, posting, broadcast, support reply, ban by ID, ban request decline
+ * reason, a setting). Every
  * `message` listener sees every message, so the user-side flows check this to
  * leave such input alone — otherwise a stale user session (e.g. a support chat
  * the admin opened and never sent) would take the same text as well.
@@ -24,6 +25,7 @@ export function isAwaitingAdminInput(userId) {
         || broadcastSessions.has(userId)
         || adminSupportSessions.has(userId)
         || banAddSessions.has(userId)
+        || banDeclineSessions.has(userId)
         || userSessions.has(userId);
 }
 

@@ -19,6 +19,71 @@ import { sendAdminAuctionView, showAdminList } from './manage.js';
 export const banAddSessions = new Set();
 
 /**
+ * Admins who pressed "Decline" on a ban request and may type a reason. Keyed by
+ * admin ID; holds the request and the prompt message to edit with the outcome.
+ * @type {Map<number, {id: number, chatId: number, messageId: number}>}
+ */
+export const banDeclineSessions = new Map();
+
+/** Keeps the reason readable in one Telegram message along with the header. */
+const MAX_DECLINE_REASON_LENGTH = 1000;
+
+const backToRequestsKb = () => ({ inline_keyboard: [[{ text: t('common.back'), callback_data: 'adm_ban_reqs', style: 'primary' }]] });
+
+/**
+ * Approves or declines a ban request, notifies the requester and edits the
+ * admin's message into the outcome.
+ *
+ * @param {TelegramBot} bot
+ * @param {Object} r - ban_requests row.
+ * @param {Object} opts
+ * @param {boolean} opts.approve
+ * @param {number} opts.adminId - Admin settling the request.
+ * @param {number} opts.chatId - Chat of the admin message to edit.
+ * @param {number} opts.messageId - Admin message to edit.
+ * @param {string|null} [opts.reason] - Decline reason shown to the requester.
+ * @returns {Promise<boolean>} False if another admin settled it first.
+ */
+async function settleRequest(bot, r, { approve, adminId, chatId, messageId, reason = null }) {
+    if (q.settleBanRequest.run(approve ? 'approved' : 'declined', adminId, approve ? null : reason, r.id).changes === 0) {
+        await safeEditMessage(bot, chatId, messageId, t('ban.request_already_handled'), {
+            parse_mode: 'HTML',
+            reply_markup: backToRequestsKb()
+        }).catch(() => {});
+        return false;
+    }
+
+    const link = getAuctionLink(r.chat_id, r.message_id);
+    const target = formatUserLinkById(r.target_id);
+    let adminText;
+    let userText;
+    if (approve) {
+        await banUser(bot, r.target_id, { reason: r.explanation, bannedBy: adminId });
+        adminText = t('ban.request_approved_admin', { target });
+        userText = t('ban.request_approved_user', { link, title: r.title });
+    } else {
+        adminText = t('ban.request_declined_admin', { target });
+        userText = t('ban.request_declined_user', { link, title: r.title });
+        if (reason) {
+            const reasonLine = '\n\n' + t('ban.reason_line', { reason: escapeHtml(reason) });
+            adminText += reasonLine;
+            userText += reasonLine;
+        }
+    }
+
+    await bot.sendMessage(r.requester_id, userText, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true }
+    }).catch(() => {});
+    await safeEditMessage(bot, chatId, messageId, adminText, {
+        parse_mode: 'HTML',
+        reply_markup: backToRequestsKb(),
+        link_preview_options: { is_disabled: true }
+    }).catch(() => {});
+    return true;
+}
+
+/**
  * Renders the ban list page in place of the current admin message.
  *
  * @param {TelegramBot} bot
@@ -69,6 +134,8 @@ export function registerBanHandlers(bot) {
         if (!isAdminUser(from.id)) {
             return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
         }
+        // Any other ban button leaves the decline-reason prompt.
+        banDeclineSessions.delete(from.id);
 
         const listMatch = data.match(/^adm_bans(?::(\d+))?$/);
         if (listMatch) {
@@ -138,12 +205,32 @@ export function registerBanHandlers(bot) {
             return;
         }
 
-        const rqSettleMatch = data.match(/^adm_banrq_(ok|no):(\d+)$/);
+        // "Decline": ask for an optional reason before settling.
+        const rqDeclineMatch = data.match(/^adm_banrq_no:(\d+)$/);
+        if (rqDeclineMatch) {
+            const r = q.getBanRequest.get(Number(rqDeclineMatch[1]));
+            if (!r || r.status !== 'pending') {
+                return bot.answerCallbackQuery(query.id, { text: t('ban.request_already_handled'), show_alert: true }).catch(() => {});
+            }
+            bot.answerCallbackQuery(query.id).catch(() => {});
+            banDeclineSessions.set(from.id, { id: r.id, chatId, messageId });
+            const prompt = await showAdminList(bot, message, t('ban.decline_prompt', { target: formatUserLinkById(r.target_id) }), {
+                inline_keyboard: [
+                    [{ text: t('ban.kb.decline_no_reason'), callback_data: `adm_banrq_nox:${r.id}`, style: 'danger' }],
+                    [{ text: t('common.back'), callback_data: `adm_banrq_view:${r.id}`, style: 'primary' }]
+                ]
+            });
+            // The prompt replaces the card when it couldn't be edited in place.
+            if (prompt?.message_id && banDeclineSessions.get(from.id)?.id === r.id) {
+                banDeclineSessions.set(from.id, { id: r.id, chatId, messageId: prompt.message_id });
+            }
+            return;
+        }
+
+        const rqSettleMatch = data.match(/^adm_banrq_(ok|nox):(\d+)$/);
         if (rqSettleMatch) {
             const approve = rqSettleMatch[1] === 'ok';
-            const id = Number(rqSettleMatch[2]);
-            const r = q.getBanRequest.get(id);
-            const backKb = { inline_keyboard: [[{ text: t('common.back'), callback_data: 'adm_ban_reqs', style: 'primary' }]] };
+            const r = q.getBanRequest.get(Number(rqSettleMatch[2]));
 
             if (!r) {
                 return bot.answerCallbackQuery(query.id, { text: t('ban.request_already_handled'), show_alert: true }).catch(() => {});
@@ -152,40 +239,9 @@ export function registerBanHandlers(bot) {
             if (approve && isAdminUser(r.target_id)) {
                 return bot.answerCallbackQuery(query.id, { text: t('ban.cannot_ban_admin'), show_alert: true }).catch(() => {});
             }
-            if (q.settleBanRequest.run(approve ? 'approved' : 'declined', from.id, id).changes === 0) {
-                await bot.answerCallbackQuery(query.id, { text: t('ban.request_already_handled'), show_alert: true }).catch(() => {});
-                await safeEditMessage(bot, chatId, messageId, t('ban.request_already_handled'), {
-                    parse_mode: 'HTML',
-                    reply_markup: backKb
-                }).catch(() => {});
-                return;
-            }
 
-            bot.answerCallbackQuery(query.id).catch(() => {});
-
-            const link = getAuctionLink(r.chat_id, r.message_id);
-            const target = formatUserLinkById(r.target_id);
-            let adminText;
-            if (approve) {
-                await banUser(bot, r.target_id, { reason: r.explanation, bannedBy: from.id });
-                adminText = t('ban.request_approved_admin', { target });
-                await bot.sendMessage(r.requester_id, t('ban.request_approved_user', { link, title: r.title }), {
-                    parse_mode: 'HTML',
-                    link_preview_options: { is_disabled: true }
-                }).catch(() => {});
-            } else {
-                adminText = t('ban.request_declined_admin', { target });
-                await bot.sendMessage(r.requester_id, t('ban.request_declined_user', { link, title: r.title }), {
-                    parse_mode: 'HTML',
-                    link_preview_options: { is_disabled: true }
-                }).catch(() => {});
-            }
-
-            await safeEditMessage(bot, chatId, messageId, adminText, {
-                parse_mode: 'HTML',
-                reply_markup: backKb,
-                link_preview_options: { is_disabled: true }
-            }).catch(() => {});
+            const settled = await settleRequest(bot, r, { approve, adminId: from.id, chatId, messageId });
+            await bot.answerCallbackQuery(query.id, settled ? {} : { text: t('ban.request_already_handled'), show_alert: true }).catch(() => {});
             return;
         }
 
@@ -249,6 +305,7 @@ export function registerBanHandlers(bot) {
  * @returns {Promise<boolean>} True if the message was handled.
  */
 export async function handleAdminBanInput(bot, msg) {
+    if (banDeclineSessions.has(msg.from.id)) return handleDeclineReasonInput(bot, msg);
     if (!banAddSessions.has(msg.from.id)) return false;
 
     const chatId = msg.chat.id;
@@ -273,5 +330,38 @@ export async function handleAdminBanInput(bot, msg) {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [[{ text: t('ban.kb.panel'), callback_data: 'adm_bans', style: 'primary' }]] }
     });
+    return true;
+}
+
+/**
+ * Takes the reason an admin typed after pressing "Decline" on a ban request
+ * and declines it.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {Object} msg - Message object.
+ * @returns {Promise<boolean>} True (the message was handled).
+ */
+async function handleDeclineReasonInput(bot, msg) {
+    const session = banDeclineSessions.get(msg.from.id);
+    const reason = msg.text?.trim();
+    if (!reason) {
+        await bot.sendMessage(msg.chat.id, t('ban.decline_reason_empty'), { parse_mode: 'HTML' });
+        return true;
+    }
+    if (reason.length > MAX_DECLINE_REASON_LENGTH) {
+        await bot.sendMessage(msg.chat.id, t('ban.request_too_long', { max: MAX_DECLINE_REASON_LENGTH }), { parse_mode: 'HTML' });
+        return true;
+    }
+
+    banDeclineSessions.delete(msg.from.id);
+    const r = q.getBanRequest.get(session.id);
+    const settled = r && await settleRequest(bot, r, {
+        approve: false,
+        adminId: msg.from.id,
+        chatId: session.chatId,
+        messageId: session.messageId,
+        reason
+    });
+    if (!settled) await bot.sendMessage(msg.chat.id, t('ban.request_already_handled'), { parse_mode: 'HTML' });
     return true;
 }
