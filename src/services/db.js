@@ -199,9 +199,8 @@ db.exec(`
         quiet_end INTEGER
     );
 
-    -- Notifications held back by a user's quiet hours, sent once they end.
-    -- dedupe_key lets a newer message replace an older one about the same thing
-    -- (e.g. several outbids on one lot overnight collapse into the last one).
+    -- Notifications quiet hours used to hold back until morning; now they go
+    -- out silently instead, and services/prefs.js only drains what's left here.
     CREATE TABLE IF NOT EXISTS deferred_messages
     (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1193,21 +1192,7 @@ export const q = {
   ])),
   setQuietHours: db.prepare(`UPDATE user_prefs SET quiet_start = ?, quiet_end = ? WHERE user_id = ?`),
 
-  // Deferred (quiet-hours) messages
-  insertDeferred: db.prepare(`
-    INSERT INTO deferred_messages (user_id, kind, dedupe_key, text, photo_id, reply_markup)
-    VALUES (@user_id, @kind, @dedupe_key, @text, @photo_id, @reply_markup)
-  `),
-  deleteDeferredByKey: db.prepare(`DELETE FROM deferred_messages WHERE user_id = ? AND dedupe_key = ?`),
-  /**
-   * Keeps only a user's newest `limit` held messages, so a long night of
-   * alerts can't pile up without bound.
-   */
-  trimDeferred: db.prepare(`
-    DELETE FROM deferred_messages
-     WHERE user_id = @user_id
-       AND id NOT IN (SELECT id FROM deferred_messages WHERE user_id = @user_id ORDER BY id DESC LIMIT @limit)
-  `),
+  // Messages held by quiet hours before they went silent instead
   getDeferredUsers: db.prepare(`SELECT DISTINCT user_id FROM deferred_messages`),
   getDeferredForUser: db.prepare(`SELECT * FROM deferred_messages WHERE user_id = ? ORDER BY id ASC`),
   deleteDeferred: db.prepare(`DELETE FROM deferred_messages WHERE id = ?`),

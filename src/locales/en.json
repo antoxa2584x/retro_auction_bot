@@ -490,7 +490,7 @@
     }
   },
   "prefs": {
-    "header": "⚙️ <b>Notification settings</b>\n\nTurn off what you don't need. Winning a lot, support replies and the reminders you set on a lot yourself always arrive.\n\n🌙 <b>Quiet hours:</b> {{quiet}}\nDuring quiet hours outbid alerts, new-lot alerts and broadcasts wait until morning, and the 30-minute warning is skipped.",
+    "header": "⚙️ <b>Notification settings</b>\n\nTurn off what you don't need. Winning a lot, support replies and the reminders you set on a lot yourself always arrive.\n\n🌙 <b>Quiet hours:</b> {{quiet}}\nDuring quiet hours these notifications still arrive, but without sound.",
     "quiet_off": "off",
     "quiet_set": "Quiet hours: {{window}}",
     "quiet_cleared": "Quiet hours turned off",

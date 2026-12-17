@@ -3,14 +3,13 @@
  *
  * Optional notifications (outbid, the 30-minute warning, new-lot alerts and
  * broadcasts) go through deliver() instead of bot.sendMessage directly. It drops
- * the ones a user switched off, and holds the rest back while the user's quiet
- * hours are on, to be sent by flushDeferred() once they end. Messages the user
+ * the ones a user switched off, and sends the rest without sound while the
+ * user's quiet hours are on. Messages the user
  * can't do without — winning, support replies, bans, reminders they set on a lot
  * themselves — are sent as before and never pass through here.
  */
-import schedule from 'node-schedule';
 import { formatInTimeZone } from 'date-fns-tz';
-import { db, q } from './db.js';
+import { q } from './db.js';
 import { TZ } from '../config/env.js';
 import { truncateCaption } from '../utils/utils.js';
 
@@ -30,9 +29,6 @@ export const PREF_KINDS = {
  * timezone. A free-form picker would be two more screens for little gain.
  */
 export const QUIET_PRESETS = [[22, 8], [23, 8], [0, 9]];
-
-/** Held messages kept per user; older ones are dropped first. */
-const MAX_DEFERRED_PER_USER = 30;
 
 /**
  * A user's preferences, with defaults for users who never opened the settings.
@@ -74,8 +70,12 @@ export function isQuietNow(prefs, now = new Date()) {
     return inWindow(hour, prefs.quiet_start, prefs.quiet_end);
 }
 
-function send(bot, userId, { text, photoId, replyMarkup }) {
-    const opts = { parse_mode: 'HTML', ...(replyMarkup ? { reply_markup: replyMarkup } : {}) };
+function send(bot, userId, { text, photoId, replyMarkup }, silent = false) {
+    const opts = {
+        parse_mode: 'HTML',
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        ...(silent ? { disable_notification: true } : {})
+    };
     return photoId
         ? bot.sendPhoto(userId, photoId, { caption: truncateCaption(text), ...opts })
         : bot.sendMessage(userId, text, opts);
@@ -90,36 +90,16 @@ function send(bot, userId, { text, photoId, replyMarkup }) {
  * @param {TelegramBot} bot
  * @param {number} userId
  * @param {'outbid'|'reminder'|'alert'|'broadcast'} kind
- * @param {{text: string, photoId?: string, replyMarkup?: Object, dedupeKey?: string}} message
- * @returns {Promise<'sent'|'deferred'|'skipped'>}
+ * @param {{text: string, photoId?: string, replyMarkup?: Object}} message
+ * @returns {Promise<'sent'|'skipped'>}
  */
 export async function deliver(bot, userId, kind, message) {
     const prefs = getPrefs(userId);
     if (!prefs[PREF_KINDS[kind]]) return 'skipped';
 
-    if (isQuietNow(prefs)) {
-        // "30 minutes left" is useless by morning, when the lot is long over.
-        if (kind === 'reminder') return 'skipped';
-        deferMessage(userId, kind, message);
-        return 'deferred';
-    }
-
-    await send(bot, userId, message);
+    await send(bot, userId, message, isQuietNow(prefs));
     return 'sent';
 }
-
-const deferMessage = db.transaction((userId, kind, message) => {
-    if (message.dedupeKey) q.deleteDeferredByKey.run(userId, message.dedupeKey);
-    q.insertDeferred.run({
-        user_id: userId,
-        kind,
-        dedupe_key: message.dedupeKey || null,
-        text: message.text,
-        photo_id: message.photoId || null,
-        reply_markup: message.replyMarkup ? JSON.stringify(message.replyMarkup) : null
-    });
-    q.trimDeferred.run({ user_id: userId, limit: MAX_DEFERRED_PER_USER });
-});
 
 /**
  * Whether a held message is still worth sending. An outbid or new-lot alert
@@ -143,57 +123,37 @@ function isRateLimit(err) {
         || String(err.message || '').includes('Too Many Requests');
 }
 
-let flushing = false;
-
 /**
- * Sends the messages held for every user whose quiet hours are over. Runs on a
- * timer; a user who switched a kind off in the meantime doesn't get it.
+ * Sends, silently, the messages quiet hours used to hold back until morning,
+ * from before they were sent without sound instead. Runs once at startup; a
+ * user who switched a kind off in the meantime doesn't get it. Anything left
+ * after a rate limit is retried on the next start.
  *
  * @param {TelegramBot} bot
  */
-export async function flushDeferred(bot) {
-    if (flushing) return;
-    flushing = true;
-    try {
-        for (const { user_id: userId } of q.getDeferredUsers.all()) {
-            const prefs = getPrefs(userId);
-            if (isQuietNow(prefs)) continue;
-
-            for (const row of q.getDeferredForUser.all(userId)) {
-                if (!prefs[PREF_KINDS[row.kind]] || !stillRelevant(row)) {
-                    q.deleteDeferred.run(row.id);
-                    continue;
-                }
-                try {
-                    await send(bot, userId, {
-                        text: row.text,
-                        photoId: row.photo_id,
-                        replyMarkup: row.reply_markup ? JSON.parse(row.reply_markup) : undefined
-                    });
-                } catch (err) {
-                    // Rate-limited: leave the rest for the next run.
-                    if (isRateLimit(err)) return;
-                    // Anything else (blocked the bot, chat gone) won't fix itself.
-                    console.error(`Failed to send held message ${row.id} to ${userId}:`, err.message);
-                }
+export async function flushHeldMessages(bot) {
+    for (const { user_id: userId } of q.getDeferredUsers.all()) {
+        const prefs = getPrefs(userId);
+        for (const row of q.getDeferredForUser.all(userId)) {
+            if (!prefs[PREF_KINDS[row.kind]] || !stillRelevant(row)) {
                 q.deleteDeferred.run(row.id);
-                // Stay well under Telegram's per-bot rate limit.
-                await new Promise(r => setTimeout(r, 50));
+                continue;
             }
+            try {
+                await send(bot, userId, {
+                    text: row.text,
+                    photoId: row.photo_id,
+                    replyMarkup: row.reply_markup ? JSON.parse(row.reply_markup) : undefined
+                }, true);
+            } catch (err) {
+                // Rate-limited: leave the rest for the next start.
+                if (isRateLimit(err)) return;
+                // Anything else (blocked the bot, chat gone) won't fix itself.
+                console.error(`Failed to send held message ${row.id} to ${userId}:`, err.message);
+            }
+            q.deleteDeferred.run(row.id);
+            // Stay well under Telegram's per-bot rate limit.
+            await new Promise(r => setTimeout(r, 50));
         }
-    } finally {
-        flushing = false;
     }
-}
-
-/**
- * Starts the job that sends held messages. Every 5 minutes, so a quiet-hours
- * window ending on the hour is flushed within minutes of it.
- *
- * @param {TelegramBot} bot
- */
-export function startDeferredFlush(bot) {
-    const run = () => flushDeferred(bot).catch(e => console.error('Deferred flush failed:', e.message));
-    schedule.scheduleJob('deferred-flush', '*/5 * * * *', run);
-    run();
 }

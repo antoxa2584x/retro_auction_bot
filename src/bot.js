@@ -11,7 +11,7 @@ import { registerAdminHandlers } from './handlers/admin.js';
 import { restoreJobs } from './services/scheduler.js';
 import { restoreAuctionKeyboards } from './utils/publish.js';
 import { startWebServer } from './services/web.js';
-import { startDeferredFlush } from './services/prefs.js';
+import { flushHeldMessages } from './services/prefs.js';
 import { q } from './services/db.js';
 import { setLocale, setCurrency } from './services/i18n.js';
 import { syncBotCommands } from './services/commands.js';
@@ -81,8 +81,8 @@ schedule.scheduleJob('log-prune', '30 4 * * *', () => pruneOldLogs());
 // Restore scheduled jobs
 restoreJobs(bot);
 
-// Send notifications held back by users' quiet hours once those end
-startDeferredFlush(bot);
+// Send notifications still held back from when quiet hours deferred them
+flushHeldMessages(bot).catch(e => console.error('Held message flush failed:', e.message));
 
 // Read-only API for the website's /auctions page
 startWebServer(bot);

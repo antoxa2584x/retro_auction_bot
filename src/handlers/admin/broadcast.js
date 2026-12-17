@@ -52,8 +52,8 @@ export function registerBroadcastHandlers(bot) {
             const statusMsg = await bot.sendMessage(chatId, t('admin.broadcast_sending', { count: users.length }), { parse_mode: 'HTML' }).catch(() => null);
 
             // Goes through the user's notification settings: skipped for
-            // those who turned broadcasts off, held until morning for those in
-            // their quiet hours. Both still count as handled, not failed.
+            // those who turned broadcasts off (still counted as handled, not
+            // failed), sent without sound to those in their quiet hours.
             const sendOne = (userId) => deliver(bot, userId, 'broadcast', {
                 text: session.text,
                 photoId: session.photo_id || undefined

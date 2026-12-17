@@ -99,8 +99,7 @@ export async function notifyNewAuction(bot, chatId, messageId) {
                 return deliver(bot, userId, 'alert', {
                     text,
                     photoId: a.photo_id,
-                    replyMarkup,
-                    dedupeKey: `alert:${chatId}:${messageId}`
+                    replyMarkup
                 })
                     .catch(err => console.error(`Failed to send new-lot alert to ${userId}:`, err.message));
             }));

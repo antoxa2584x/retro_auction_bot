@@ -227,12 +227,9 @@ export function registerBidHandlers(bot) {
                     });
                     const nextPrice = price + (res.auctionStep || 0);
                     const outbidKb = makeOutbidKb(target_chat_id, target_message_id, nextPrice);
-                    // Keyed by lot so a night of outbids held by quiet hours
-                    // arrives as just the latest one.
                     await deliver(bot, res.previousLeaderId, 'outbid', {
                         text: outbidText,
-                        replyMarkup: outbidKb,
-                        dedupeKey: `outbid:${target_chat_id}:${target_message_id}`
+                        replyMarkup: outbidKb
                     });
                 } catch (err) {
                     console.error(`Failed to notify previous leader ${res.previousLeaderId}:`, err.message);
