@@ -175,7 +175,7 @@ export function registerUserPostHandlers(bot) {
             await goToView(bot, chatId, session, 'MIN_BID');
         }
 
-        const minBidMatch = data.match(/^user_post_minbid:(d+)$/);
+        const minBidMatch = data.match(/^user_post_minbid:(\d+)$/);
         if (minBidMatch) {
             await bot.answerCallbackQuery(query.id).catch(() => {});
             const session = userSessions.get(from.id);

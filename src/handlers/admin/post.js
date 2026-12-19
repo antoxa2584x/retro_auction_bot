@@ -276,7 +276,7 @@ export function registerPostHandlers(bot) {
             await goToView(bot, chatId, session, 'AI_EDIT');
         }
 
-        const minBidMatch = data.match(/^post_minbid:(d+)$/);
+        const minBidMatch = data.match(/^post_minbid:(\d+)$/);
         if (minBidMatch) {
             if (!isAdmin(from.id)) return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
             bot.answerCallbackQuery(query.id).catch(() => {});
