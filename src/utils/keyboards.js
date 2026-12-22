@@ -1,7 +1,7 @@
 import {BOT_USERNAME, isUserPostEnabled, getContactNickname} from '../config/env.js';
 import {t, getCurrency} from '../services/i18n.js';
 import { q } from '../services/db.js';
-import { adminContactLabel, adminContactValue } from './utils.js';
+import { adminContactLabel, adminContactValue, stripHtml } from './utils.js';
 import { getBanTarget, isBanned, isAdminUser } from '../services/bans.js';
 import { getRatingTarget } from '../services/ratings.js';
 import { canOfferSecondChance, hasOtherBidder } from '../services/secondChance.js';
@@ -83,18 +83,27 @@ export function makeNotifyKb(chatId, messageId, alreadySet = false) {
 /**
  * Creates the user menu keyboard.
  *
+ * @param {number} [pendingCount=0] - The user's submissions awaiting review;
+ *   the entry for withdrawing them only shows when there are some.
  * @returns {Object} Inline keyboard object.
  */
-export function makeUserMenuKb() {
+export function makeUserMenuKb(pendingCount = 0) {
     const buttons = [
         [{text: t('bid.kb.menu_won'), callback_data: 'menu_won'}],
         [{text: t('bid.kb.menu_my'), callback_data: 'menu_my'}],
         [{text: t('bid.kb.menu_watchlist'), callback_data: 'menu_watchlist'}],
         [{text: t('bid.kb.menu_created'), callback_data: 'menu_created'}],
+    ];
+
+    if (pendingCount > 0) {
+        buttons.push([{text: t('bid.kb.menu_pending', {count: pendingCount}), callback_data: 'menu_pending'}]);
+    }
+
+    buttons.push(
         [{text: t('alerts.kb.menu'), callback_data: 'menu_alerts'}],
         [{text: t('prefs.kb.menu'), callback_data: 'menu_prefs'}],
         [{text: t('admin.kb.support'), callback_data: 'support_contact'}]
-    ];
+    );
 
     if (isUserPostEnabled()) {
         buttons.push([{text: t('bid.kb.post_new'), callback_data: 'user_post', style: 'success'}]);
@@ -103,6 +112,41 @@ export function makeUserMenuKb() {
     return {
         inline_keyboard: buttons
     };
+}
+
+/**
+ * Lists a user's submissions awaiting review, one cancel button each.
+ *
+ * @param {Array} pending - The user's pending_auctions rows.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeUserPendingKb(pending) {
+    const buttons = pending.map(p => [{
+        text: t('bid.kb.pending_cancel_item', {title: truncateLabel(stripHtml(p.title || ''))}),
+        callback_data: `user_pen_cancel:${p.id}`
+    }]);
+    buttons.push([{text: t('common.back'), callback_data: 'menu_back'}]);
+    return {inline_keyboard: buttons};
+}
+
+/**
+ * Confirmation step before a user withdraws a submission.
+ *
+ * @param {number} id - pending_auctions id.
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeUserPendingCancelKb(id) {
+    return {
+        inline_keyboard: [
+            [{text: t('bid.kb.pending_cancel_yes'), callback_data: `user_pen_cancel_yes:${id}`, style: 'danger'}],
+            [{text: t('common.back'), callback_data: 'menu_pending'}]
+        ]
+    };
+}
+
+/** Keeps a lot title short enough to read on a button. */
+function truncateLabel(text, max = 40) {
+    return text.length > max ? text.slice(0, max - 1) + '…' : text;
 }
 
 /**
@@ -281,6 +325,7 @@ export function makeAdminActiveKb(auctions, page = 0, totalCount = 0) {
         buttons.push(row);
     }
 
+    buttons.push([{text: t('admin.kb.fix_keyboards'), callback_data: 'adm_fix_kb'}]);
     buttons.push([{text: t('admin.kb.back_to_panel'), callback_data: 'adm_list', style: 'primary'}]);
     return {inline_keyboard: buttons};
 }

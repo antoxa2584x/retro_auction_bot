@@ -8,13 +8,17 @@ import {
     makeUserPostDurationKb,
     makeUserPostTimeKb,
     makeCategoryKb,
+    makeUserMenuKb,
+    makeUserPendingKb,
+    makeUserPendingCancelKb,
     withBackButton
 } from '../../utils/keyboards.js';
 import { getMaxUserAuctions, isUserPostEnabled } from "../../config/env.js";
 import { addDays, set } from 'date-fns';
 import { t } from '../../services/i18n.js';
 import { isBanned } from '../../services/bans.js';
-import { buildAuctionText, sanitizeHtml, deriveTitle, truncateCaption, formatPosterLink, escapeHtml } from '../../utils/utils.js';
+import { buildAuctionText, sanitizeHtml, deriveTitle, truncateCaption, formatPosterLink, escapeHtml, stripHtml, safeEditMessage } from '../../utils/utils.js';
+import { logInfo } from '../../services/logger.js';
 import { getCategories } from '../../services/categories.js';
 import {
     buildSuggestions,
@@ -249,7 +253,7 @@ export function registerUserPostHandlers(bot) {
                 return;
             }
 
-            q.insertPendingAuction.run({
+            const { lastInsertRowid: pendingId } = q.insertPendingAuction.run({
                 user_id: sessionData.user_id,
                 username: sessionData.username,
                 first_name: sessionData.first_name,
@@ -283,10 +287,77 @@ export function registerUserPostHandlers(bot) {
             ));
 
             await bot.sendMessage(chatId, t('admin.post_pending_success'), {
-                parse_mode: 'HTML'
+                parse_mode: 'HTML',
+                reply_markup: {
+                    inline_keyboard: [[{ text: t('bid.kb.cancel_pending'), callback_data: `user_pen_cancel:${pendingId}` }]]
+                }
             });
         }
+
+        if (data === 'menu_pending') {
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            await showPendingRequests(bot, chatId, message.message_id, from.id);
+        }
+
+        if (data === 'menu_back') {
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            const pendingCount = q.countPendingAuctionsByUser.get(from.id).count;
+            await safeEditMessage(bot, chatId, message.message_id, t('bid.menu_header'), {
+                parse_mode: 'HTML',
+                reply_markup: makeUserMenuKb(pendingCount)
+            }).catch(() => {});
+        }
+
+        if (data.startsWith('user_pen_cancel:')) {
+            const id = Number(data.split(':')[1]);
+            const p = q.getPendingAuction.get(id);
+            if (!p || p.user_id !== from.id || p.status !== 'pending') {
+                await bot.answerCallbackQuery(query.id, { text: t('bid.pending_already_handled'), show_alert: true }).catch(() => {});
+                await showPendingRequests(bot, chatId, message.message_id, from.id);
+                return;
+            }
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            await safeEditMessage(bot, chatId, message.message_id, t('bid.pending_cancel_confirm', { title: escapeHtml(stripHtml(p.title || '')) }), {
+                parse_mode: 'HTML',
+                reply_markup: makeUserPendingCancelKb(id)
+            }).catch(() => {});
+        }
+
+        if (data.startsWith('user_pen_cancel_yes:')) {
+            const id = Number(data.split(':')[1]);
+            const p = q.getPendingAuction.get(id);
+            // Conditional on 'pending': an admin who approved or rejected it a
+            // moment ago wins, and the user is told so instead.
+            if (!p || q.cancelPendingAuction.run(id, from.id).changes === 0) {
+                await bot.answerCallbackQuery(query.id, { text: t('bid.pending_already_handled'), show_alert: true }).catch(() => {});
+                await showPendingRequests(bot, chatId, message.message_id, from.id);
+                return;
+            }
+            logInfo('pending_auction_cancelled', { pending_id: id, user_id: from.id });
+            const title = escapeHtml(stripHtml(p.title || ''));
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            await showPendingRequests(bot, chatId, message.message_id, from.id, t('bid.pending_cancelled', { title }));
+        }
     });
+}
+
+/**
+ * Shows the user's submissions awaiting review in place of `messageId`, each
+ * with a button to withdraw it.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} chatId - The user's private chat.
+ * @param {number} messageId - Message to replace.
+ * @param {number} userId - Whose submissions to list.
+ * @param {string} [notice] - Line shown above the list, e.g. a cancel confirmation.
+ */
+async function showPendingRequests(bot, chatId, messageId, userId, notice = '') {
+    const pending = q.getUserPendingAuctions.all(userId);
+    const body = pending.length > 0 ? t('bid.pending_header') : t('bid.no_pending');
+    const text = notice ? `${notice}\n\n${body}` : body;
+    const opts = { parse_mode: 'HTML', reply_markup: makeUserPendingKb(pending) };
+    await safeEditMessage(bot, chatId, messageId, text, opts)
+        .catch(() => bot.sendMessage(chatId, text, opts).catch(() => {}));
 }
 
 export async function handleUserPostInput(bot, msg) {

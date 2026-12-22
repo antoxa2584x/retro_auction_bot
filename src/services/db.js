@@ -91,7 +91,7 @@ db.exec(`
         end_at TEXT,
         is_continuous INTEGER DEFAULT 0,
         continuous_minutes INTEGER DEFAULT 5,
-        status TEXT DEFAULT 'pending', -- pending, approved, rejected
+        status TEXT DEFAULT 'pending', -- pending, approved, rejected, cancelled
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -1057,6 +1057,13 @@ export const q = {
     VALUES (:user_id, :username, :first_name, :last_name, :title, :full_text, :photo_ids, :min_bid, :step, :end_at, :is_continuous, :continuous_minutes, :category, :duration_days, :end_hour)
   `),
   updatePendingAuctionStatus: db.prepare("UPDATE pending_auctions SET status = ? WHERE id = ?"),
+  getUserPendingAuctions: db.prepare("SELECT * FROM pending_auctions WHERE user_id = ? AND status = 'pending' ORDER BY created_at ASC, id ASC"),
+  /**
+   * Withdraws a submission by its author. Conditional on 'pending' so a request
+   * an admin already approved or rejected can't be flipped back — changes === 0
+   * tells the caller it was too late.
+   */
+  cancelPendingAuction: db.prepare("UPDATE pending_auctions SET status = 'cancelled' WHERE id = ? AND user_id = ? AND status = 'pending'"),
   deletePendingAuction: db.prepare("DELETE FROM pending_auctions WHERE id = ?"),
 
   // Notifications

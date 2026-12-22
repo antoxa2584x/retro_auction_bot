@@ -35,7 +35,7 @@ import {
     pendingEndAt
 } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
-import { attachAuctionKeyboard } from '../../utils/publish.js';
+import { attachAuctionKeyboard, restoreAuctionKeyboards, isKeyboardSweepRunning } from '../../utils/publish.js';
 import { isBanned, isAdminUser } from '../../services/bans.js';
 import { formatRatingSummary, formatRecentComments } from '../../services/ratings.js';
 import { notifyNewAuction } from '../../services/alerts.js';
@@ -879,6 +879,27 @@ export function registerManageHandlers(bot) {
             }
         }
 
+        if (data === 'adm_fix_kb') {
+            if (!isAdmin(from.id)) return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
+            if (isKeyboardSweepRunning()) {
+                return bot.answerCallbackQuery(query.id, { text: t('admin.fix_kb_running'), show_alert: true }).catch(() => {});
+            }
+
+            // The sweep is paced at one edit every few seconds, so it can take
+            // minutes: answer now and report when it's done.
+            const count = q.countActiveAuctions.get().count;
+            const minutes = Math.max(1, Math.ceil(count * 3 / 60));
+            await bot.answerCallbackQuery(query.id, { text: t('admin.fix_kb_started', { count, minutes }), show_alert: true }).catch(() => {});
+
+            restoreAuctionKeyboards(bot)
+                .then(result => {
+                    if (!result) return bot.sendMessage(chatId, t('admin.fix_kb_running'));
+                    return bot.sendMessage(chatId, t('admin.fix_kb_done', result), { parse_mode: 'HTML' });
+                })
+                .catch(e => logError('auction_keyboard_sweep_failed', { source: 'admin_panel', user_id: from.id, error: e }));
+            return;
+        }
+
         if (data.startsWith('adm_finished')) {
             if (!isAdmin(from.id)) return bot.answerCallbackQuery(query.id, { text: t('admin.insufficient_permissions'), show_alert: true }).catch(() => {});
             bot.answerCallbackQuery(query.id).catch(() => {});
@@ -1278,6 +1299,15 @@ export function registerManageHandlers(bot) {
             const reason = msg.text;
             const id = session.pending_id;
             const p = q.getPendingAuction.get(id);
+
+            // Settled while the admin was typing the reason — approved by
+            // another admin, or withdrawn by its author.
+            if (p && p.status !== 'pending') {
+                await cleanupReview(bot, msg.chat.id, msg.from.id);
+                adminSessions.delete(msg.from.id);
+                await bot.sendMessage(msg.chat.id, t('admin.pending_auction_already_handled')).catch(() => {});
+                return;
+            }
 
             if (p) {
                 await cleanupReview(bot, msg.chat.id, msg.from.id);

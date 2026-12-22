@@ -80,11 +80,35 @@ const RESTORE_INTERVAL_MS = 3000;
  * Runs detached and paced; the auction row is re-read right before each edit
  * so a bid placed mid-sweep isn't overwritten with an older price.
  *
+ * Runs on startup and from the admin panel's "fix buttons" button. Only one
+ * sweep runs at a time: two would double the edit rate the pacing is there to
+ * keep down.
+ *
  * @param {TelegramBot} bot - Telegram bot instance.
- * @returns {Promise<void>}
+ * @returns {Promise<{checked: number, restored: number, failed: number}|null>}
+ *   The sweep's counts, or null when another sweep was already running.
  */
 export async function restoreAuctionKeyboards(bot) {
+    if (sweepRunning) return null;
+    sweepRunning = true;
+    try {
+        return await sweepAuctionKeyboards(bot);
+    } finally {
+        sweepRunning = false;
+    }
+}
+
+/** Set while a keyboard sweep is in progress. */
+let sweepRunning = false;
+
+/** True while a keyboard sweep is in progress. */
+export function isKeyboardSweepRunning() {
+    return sweepRunning;
+}
+
+async function sweepAuctionKeyboards(bot) {
     const rows = q.selectActive.all();
+    let checked = 0;
     let restored = 0;
     let failed = 0;
 
@@ -95,6 +119,7 @@ export async function restoreAuctionKeyboards(bot) {
         const auction = q.getAuction.get(row.chat_id, row.message_id);
         if (!auction || auction.status !== 'active') continue;
 
+        checked++;
         const kb = makeKb(auction.chat_id, auction.message_id, auction.current_price, auction.participants_count);
         const outcome = await attemptAttach(bot, kb, auction.chat_id, auction.message_id);
         if (outcome.changed) {
@@ -108,7 +133,8 @@ export async function restoreAuctionKeyboards(bot) {
         await sleep(RESTORE_INTERVAL_MS);
     }
 
-    logInfo('auction_keyboards_checked', { checked: rows.length, restored, failed });
+    logInfo('auction_keyboards_checked', { checked, restored, failed });
+    return { checked, restored, failed };
 }
 
 /**

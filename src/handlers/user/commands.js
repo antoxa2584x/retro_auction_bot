@@ -320,7 +320,7 @@ export function registerUserCommands(bot) {
         bot.deleteMessage(msg.chat.id, msg.message_id).catch(() => {});
         await bot.sendMessage(msg.chat.id, t('bid.menu_header'), {
             parse_mode: 'HTML',
-            reply_markup: makeUserMenuKb()
+            reply_markup: makeUserMenuKb(q.countPendingAuctionsByUser.get(msg.from.id).count)
         });
     });
     /**
