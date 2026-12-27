@@ -2,6 +2,7 @@ import {getChannelId, TZ, getContactNickname} from '../config/env.js';
 import {q} from '../services/db.js';
 import {makeKb} from '../utils/keyboards.js';
 import {parsePost} from '../utils/parse.js';
+import {safeTitle} from '../utils/html.js';
 import {scheduleClose} from '../services/scheduler.js';
 import {notifyNewAuction} from '../services/alerts.js';
 import {verifyAuctionStored} from '../services/diagnostics.js';
@@ -62,7 +63,8 @@ export function registerChannelPostHandler(bot) {
         q.insertAuction.run({
             chat_id: post.chat.id,
             message_id: post.message_id,
-            title,
+            // The post arrives as plain text; titles are stored as safe HTML.
+            title: safeTitle(title),
             full_text: text,
             photo_id: photoId,
             photo_ids: photoId ? photoId : null,

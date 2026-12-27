@@ -156,6 +156,17 @@ export function stripHtml(html) {
         .trim();
 }
 
+/**
+ * Makes a lot title safe to embed in an HTML message: tags removed, stray
+ * `<`, `>` and `&` escaped. Like sanitizeHtml, running it twice changes nothing.
+ *
+ * @param {string} title - Raw or already safe title.
+ * @returns {string} Title as it is stored.
+ */
+export function safeTitle(title) {
+    return stripHtml(sanitizeHtml(title));
+}
+
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 /**

@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { safeTitle } from '../utils/html.js';
 
 export const db = new Database('auction.sqlite3');
 
@@ -407,23 +408,21 @@ db.exec(`CREATE INDEX IF NOT EXISTS idx_auctions_creator ON auctions (creator_id
 // for good. No restart can be in flight while the process is starting up.
 db.exec(`UPDATE auctions SET restart_in_progress=0 WHERE restart_in_progress<>0`);
 
-// Migration: titles were historically derived by truncating raw HTML to 50
-// chars, which could split an HTML tag in half (e.g. a dangling "<b>"). When
-// such a title is later embedded into another HTML message it breaks Telegram's
-// parser ("Can't find end tag"). Strip leftover tags from existing titles once.
-// (kept inline rather than importing utils.js to avoid a circular import)
-const stripTitleTags = (title) =>
-    title.replace(/<\/?[a-z1-6]+[^>]*>/gi, '').replace(/\s+/g, ' ').trim();
-
-for (const table of ['auctions', 'pending_auctions']) {
-    const broken = db.prepare(`SELECT rowid, title FROM ${table} WHERE title LIKE '%<%'`).all();
-    if (broken.length === 0) continue;
+// Migration: titles are embedded straight into HTML messages, but older rows hold
+// them raw ("Tom & Jerry", "Стан <3") or with half a tag left from truncating
+// HTML to 50 chars, and either one makes Telegram reject the whole message.
+// safeTitle() leaves an already safe title unchanged, so this is a no-op on
+// every start after the first.
+for (const table of ['auctions', 'pending_auctions', 'ban_requests']) {
+    const unsafe = db.prepare(`SELECT rowid AS rid, title FROM ${table} WHERE title LIKE '%<%' OR title LIKE '%>%' OR title LIKE '%&%'`).all()
+        .map(row => ({ rid: row.rid, title: row.title, safe: safeTitle(row.title) }))
+        .filter(row => row.safe !== row.title);
+    if (unsafe.length === 0) continue;
     const updateTitle = db.prepare(`UPDATE ${table} SET title=? WHERE rowid=?`);
-    const fixAll = db.transaction((rows) => {
-        for (const row of rows) updateTitle.run(stripTitleTags(row.title), row.rowid);
-    });
-    fixAll(broken);
-    console.log(`Migrating: stripped HTML tags from ${broken.length} ${table} title(s)`);
+    db.transaction((rows) => {
+        for (const row of rows) updateTitle.run(row.safe, row.rid);
+    })(unsafe);
+    console.log(`Migrating: made ${unsafe.length} ${table} title(s) safe for HTML messages`);
 }
 
 //
