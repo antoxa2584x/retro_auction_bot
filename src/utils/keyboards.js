@@ -2,6 +2,7 @@ import {BOT_USERNAME, isUserPostEnabled, getContactNickname} from '../config/env
 import {t, getCurrency} from '../services/i18n.js';
 import { q } from '../services/db.js';
 import { adminContactLabel, adminContactValue, stripHtml } from './utils.js';
+import { decodeEntities } from './html.js';
 import { getBanTarget, isBanned, isAdminUser } from '../services/bans.js';
 import { getRatingTarget } from '../services/ratings.js';
 import { canOfferSecondChance, hasOtherBidder } from '../services/secondChance.js';
@@ -122,7 +123,7 @@ export function makeUserMenuKb(pendingCount = 0) {
  */
 export function makeUserPendingKb(pending) {
     const buttons = pending.map(p => [{
-        text: t('bid.kb.pending_cancel_item', {title: truncateLabel(stripHtml(p.title || ''))}),
+        text: t('bid.kb.pending_cancel_item', {title: truncateLabel(decodeEntities(stripHtml(p.title || '')))}),
         callback_data: `user_pen_cancel:${p.id}`
     }]);
     buttons.push([{text: t('common.back'), callback_data: 'menu_back'}]);
@@ -161,7 +162,7 @@ export function makeAdminPendingKb(pending, restartCount = 0) {
         const user = q.getUserFromAnywhere.get(p.user_id, p.user_id, p.user_id, p.user_id);
         const name = user?.name || p.user_id;
         return [{
-            text: `⏳ ${p.title} (${name})`,
+            text: `⏳ ${decodeEntities(p.title)} (${name})`,
             callback_data: `adm_pen_view:${p.id}`
         }];
     });
@@ -180,7 +181,7 @@ export function makeAdminPendingKb(pending, restartCount = 0) {
  */
 export function makeAdminRestartQueueKb(requests) {
     const buttons = requests.map(r => [{
-        text: `🔄 ${r.title} (${r.user_name || r.user_id})`,
+        text: `🔄 ${decodeEntities(r.title)} (${r.user_name || r.user_id})`,
         callback_data: `adm_rq_view:${r.chat_id}:${r.message_id}`
     }]);
     buttons.push([{ text: t('common.back'), callback_data: 'adm_pending' }]);
@@ -306,7 +307,7 @@ export function makeAdminActiveKb(auctions, page = 0, totalCount = 0) {
             emoji = '🔥';
         }
         return [{
-            text: `${emoji} ${a.title} - ${a.current_price} ${cur}`,
+            text: `${emoji} ${decodeEntities(a.title)} - ${a.current_price} ${cur}`,
             callback_data: `adm_view:${a.chat_id}:${a.message_id}`
         }];
     });
@@ -1028,7 +1029,7 @@ export function makeAdminLangKb() {
 export function makeAdminFinishedKb(auctions, page = 0, totalCount = 0) {
     const cur = getCurrency();
     const buttons = auctions.map(a => ([
-        {text: `🏁 ${a.title} - ${a.current_price} ${cur}`, callback_data: `adm_view:${a.chat_id}:${a.message_id}`}
+        {text: `🏁 ${decodeEntities(a.title)} - ${a.current_price} ${cur}`, callback_data: `adm_view:${a.chat_id}:${a.message_id}`}
     ]));
 
     // Pagination
@@ -1320,7 +1321,7 @@ export function makeAdminBannedViewKb(userId, page = 0) {
  */
 export function makeAdminBanRequestsKb(requests) {
     const buttons = requests.map(r => [{
-        text: `📨 ${r.requester_name || r.requester_id} → ${r.title}`,
+        text: `📨 ${r.requester_name || r.requester_id} → ${decodeEntities(r.title)}`,
         callback_data: `adm_banrq_view:${r.id}`
     }]);
     buttons.push([{text: t('common.back'), callback_data: 'adm_bans', style: 'primary'}]);
