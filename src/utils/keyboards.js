@@ -123,7 +123,7 @@ export function makeUserMenuKb(pendingCount = 0) {
  */
 export function makeUserPendingKb(pending) {
     const buttons = pending.map(p => [{
-        text: t('bid.kb.pending_cancel_item', {title: truncateLabel(stripHtml(p.title || ''))}),
+        text: t('bid.kb.pending_cancel_item', {title: truncateLabel(decodeEntities(stripHtml(p.title || '')))}),
         callback_data: `user_pen_cancel:${p.id}`
     }]);
     buttons.push([{text: t('common.back'), callback_data: 'menu_back'}]);

@@ -319,7 +319,7 @@ export function registerUserPostHandlers(bot) {
                 return;
             }
             await bot.answerCallbackQuery(query.id).catch(() => {});
-            await safeEditMessage(bot, chatId, message.message_id, t('bid.pending_cancel_confirm', { title: escapeHtml(stripHtml(p.title || '')) }), {
+            await safeEditMessage(bot, chatId, message.message_id, t('bid.pending_cancel_confirm', { title: stripHtml(p.title || '') }), {
                 parse_mode: 'HTML',
                 reply_markup: makeUserPendingCancelKb(id)
             }).catch(() => {});
@@ -336,7 +336,7 @@ export function registerUserPostHandlers(bot) {
                 return;
             }
             logInfo('pending_auction_cancelled', { pending_id: id, user_id: from.id });
-            const title = escapeHtml(stripHtml(p.title || ''));
+            const title = stripHtml(p.title || '');
             await bot.answerCallbackQuery(query.id).catch(() => {});
             await showPendingRequests(bot, chatId, message.message_id, from.id, t('bid.pending_cancelled', { title }));
         }

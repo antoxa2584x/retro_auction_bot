@@ -72,7 +72,7 @@ export function registerRatingHandlers(bot) {
             const lines = rows.map(r => t(r.rater_id === r.creator_id ? 'rating.my_comment_from_seller' : 'rating.my_comment_from_buyer', {
                 score: r.score > 0 ? '👍' : '👎',
                 link: getAuctionLink(r.chat_id, r.message_id),
-                title: escapeHtml(r.title || ''),
+                title: r.title || '',
                 comment: escapeHtml(r.comment)
             }));
             text += '\n\n' + t('rating.my_comments_header') + '\n\n' + lines.join('\n\n');

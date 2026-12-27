@@ -3,7 +3,7 @@ import { t } from '../../services/i18n.js';
 import { TZ } from '../../config/env.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { banUser, unbanUser, isAdminUser } from '../../services/bans.js';
-import { escapeHtml, formatUserLinkById, getAuctionLink, safeEditMessage } from '../../utils/utils.js';
+import { decodeEntities, escapeHtml, formatUserLinkById, getAuctionLink, safeEditMessage } from '../../utils/utils.js';
 import {
     makeAdminBansKb,
     makeAdminBannedViewKb,
@@ -277,7 +277,8 @@ export function registerBanHandlers(bot) {
                 return bot.answerCallbackQuery(query.id, { text: t('ban.cannot_ban_admin'), show_alert: true }).catch(() => {});
             }
 
-            const done = await banUser(bot, userId, { reason: t('ban.card_reason', { title: a.title }), bannedBy: from.id });
+            // The reason is kept as plain text and escaped wherever it is shown.
+            const done = await banUser(bot, userId, { reason: t('ban.card_reason', { title: decodeEntities(a.title || '') }), bannedBy: from.id });
             await bot.answerCallbackQuery(query.id, { text: t(done ? 'ban.banned_alert' : 'ban.already_banned_alert') }).catch(() => {});
             await sendAdminAuctionView(bot, chatId, messageId, targetChatId, targetMsgId);
             return;
