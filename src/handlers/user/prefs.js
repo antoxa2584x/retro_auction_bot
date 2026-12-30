@@ -90,6 +90,18 @@ async function showScreen(bot, chatId, screen, message) {
 }
 
 /**
+ * Opens the alerts screen as a new message: the website's "notify me" button
+ * (t.me/<bot>?start=alerts) on sold items and finished lots.
+ *
+ * @param {TelegramBot} bot - Telegram bot instance.
+ * @param {number} chatId - Private chat to show it in.
+ * @param {number} userId - User whose alerts to show.
+ */
+export async function showAlertsScreen(bot, chatId, userId) {
+    await showScreen(bot, chatId, buildAlertsScreen(userId));
+}
+
+/**
  * Registers /notifications (notification settings and quiet hours) and /alerts
  * (new-lot alerts by category and keyword).
  *

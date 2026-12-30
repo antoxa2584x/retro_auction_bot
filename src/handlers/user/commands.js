@@ -22,7 +22,7 @@ import { registerBanRequestHandlers, handleBanRequestInput } from './ban.js';
 import { isBanned } from '../../services/bans.js';
 import { parseAmount } from '../../utils/input.js';
 import { isAwaitingAdminInput } from '../admin.js';
-import { registerPrefsHandlers, handleAlertsInput } from './prefs.js';
+import { registerPrefsHandlers, handleAlertsInput, showAlertsScreen } from './prefs.js';
 import { registerRatingHandlers, handleRatingInput, sellerRatingLine } from './ratings.js';
 import { registerSecondChanceHandlers } from './secondChance.js';
 import fs from 'fs';
@@ -311,6 +311,9 @@ export function registerUserCommands(bot) {
         } else if (payload === 'post' && msg.chat.type === 'private') {
             // "Add auction" button on the website's /auctions page.
             await beginUserPost(bot, chatId, msg.from);
+        } else if (payload === 'alerts' && msg.chat.type === 'private') {
+            // "Notify me" button on the website's sold items and finished lots.
+            await showAlertsScreen(bot, chatId, msg.from.id);
         } else {
             await bot.sendMessage(chatId, t('bid.welcome'), { parse_mode: 'HTML' });
         }
