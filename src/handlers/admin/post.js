@@ -15,6 +15,7 @@ import {getChannelId, getContactNickname, TZ} from "../../config/env.js";
 import {logError, logWarn} from '../../services/logger.js';
 import {verifyAuctionStored} from '../../services/diagnostics.js';
 import {attachAuctionKeyboard} from '../../utils/publish.js';
+import {sendLotPost} from '../../utils/lotPost.js';
 import {formatInTimeZone} from 'date-fns-tz';
 import {addDays, parse, set} from 'date-fns';
 import {scheduleClose} from '../../services/scheduler.js';
@@ -29,7 +30,6 @@ import {
     getDefaultEndDate,
     sanitizeHtml,
     sendAuctionGallery,
-    truncateCaption,
     adminContactValue,
     escapeHtml
 } from '../../utils/utils.js';
@@ -411,25 +411,19 @@ export function registerPostHandlers(bot) {
                 //
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                let mainPhotoId = sessionData.photo_id || null;
-                if (sessionData.photo_id) {
-                    const watermarked = await buildWatermarkedPhoto(bot, sessionData.photo_id);
-                    sentMsg = await bot.sendPhoto(channelId, watermarked || sessionData.photo_id, {
-                        caption: truncateCaption(auctionPost),
-                        parse_mode: 'HTML'
-                    }, watermarked ? WATERMARK_FILE_OPTIONS : undefined);
-
-                    // Uploading a buffer mints a brand new file_id. Persist that one
-                    // rather than the original so every later re-send (restart, winner
-                    // DM, /my_bids preview) shows the watermarked image too.
-                    if (watermarked) {
-                        mainPhotoId = sentMsg.photo?.[sentMsg.photo.length - 1]?.file_id || sessionData.photo_id;
-                    }
-                } else {
-                    sentMsg = await bot.sendMessage(channelId, auctionPost, {
-                        parse_mode: 'HTML'
-                    });
-                }
+                const watermarked = sessionData.photo_id ? await buildWatermarkedPhoto(bot, sessionData.photo_id) : null;
+                const sent = await sendLotPost(bot, channelId, {
+                    text: auctionPost,
+                    photoIds: sessionData.photo_ids?.length ? sessionData.photo_ids : (sessionData.photo_id ? [sessionData.photo_id] : []),
+                    mainUpload: watermarked,
+                    uploadOptions: WATERMARK_FILE_OPTIONS
+                });
+                sentMsg = sent.msg;
+                const postKind = sent.kind;
+                // Uploading a buffer mints a brand new file_id. Persist that one
+                // rather than the original so every later re-send (restart, winner
+                // DM, /my_bids preview) shows the watermarked image too.
+                const mainPhotoId = sent.mainPhotoId;
 
                 // Insert the auction row synchronously, immediately after the send
                 // and before any further await. This guarantees the record (with
@@ -453,6 +447,7 @@ export function registerPostHandlers(bot) {
                     creator_id: from.id,
                     category: sessionData.category || null
                 });
+                if (postKind) q.setPostKind.run(postKind, channelId, sentMsg.message_id);
                 posted = true;
 
                 verifyAuctionStored('admin_post', channelId, sentMsg.message_id, {
@@ -469,7 +464,8 @@ export function registerPostHandlers(bot) {
                     extra: { creator_id: from.id }
                 });
 
-                if (sessionData.photo_ids && sessionData.photo_ids.length > 1) {
+                // A rich post already holds every photo in its slideshow.
+                if (!postKind && sessionData.photo_ids && sessionData.photo_ids.length > 1) {
                     const galleryMsgs = await sendAuctionGallery(bot, channelId, sessionData.photo_ids, sentMsg.message_id);
                     if (Array.isArray(galleryMsgs) && galleryMsgs.length > 0) {
                         q.setGalleryMsgIds.run(galleryMsgs.map(m => m.message_id).join(','), channelId, sentMsg.message_id);

@@ -7,6 +7,7 @@ import { isBanned } from '../../services/bans.js';
 import { deliver } from '../../services/prefs.js';
 import { sellerRatingLine } from './ratings.js';
 import { getAuctionLink, truncateCaption } from '../../utils/utils.js';
+import { editLotKeyboard, editLotText } from '../../utils/lotPost.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { TZ } from '../../config/env.js';
@@ -294,7 +295,7 @@ async function refreshAuctionPost(bot, chat_id, message_id, timeExtended) {
 
     // Not extended: only the keyboard changes.
     if (!timeExtended || !auction.full_text) {
-        await bot.editMessageReplyMarkup(kb, { chat_id, message_id }).catch((err) => {
+        await editLotKeyboard(bot, chat_id, message_id, kb).catch((err) => {
             if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
                 // This can happen if makeKb is modified to include user links in buttons
                 console.error(`Privacy restriction when updating keyboard for ${chat_id}:${message_id}`);
@@ -320,12 +321,7 @@ async function refreshAuctionPost(bot, chat_id, message_id, timeExtended) {
     }).join('\n');
 
     try {
-        const opts = { chat_id, message_id, parse_mode: 'HTML', reply_markup: kb };
-        if (auction.photo_id) {
-            await bot.editMessageCaption(truncateCaption(newText), opts);
-        } else {
-            await bot.editMessageText(newText, opts);
-        }
+        await editLotText(bot, auction, newText, kb);
         // Save the updated text back to the DB so subsequent updates don't use the old text
         q.updateAuctionFullText.run(newText, chat_id, message_id);
     } catch (e) {

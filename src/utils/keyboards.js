@@ -423,18 +423,39 @@ export function makeRateButton(auction, viewerId) {
 }
 
 /**
+ * The /my tabs: the seller's running lots, finished lots and submissions still
+ * awaiting review (the existing pending list), each with its count.
+ *
+ * @param {{active: number, finished: number, drafts: number}} counts
+ * @returns {Object} Inline keyboard object.
+ */
+export function makeMyLotsTabsKb({ active, finished, drafts }) {
+    return {
+        inline_keyboard: [
+            [{text: t('bid.kb.my_tab_active', {count: active}), callback_data: 'my_tab:active', style: 'success'}],
+            [{text: t('bid.kb.my_tab_finished', {count: finished}), callback_data: 'my_tab:finished'}],
+            [{text: t('bid.kb.my_tab_drafts', {count: drafts}), callback_data: 'menu_pending'}],
+            [{text: t('stats.kb.summary'), callback_data: 'created_summary'}]
+        ]
+    };
+}
+
+/**
  * Creates a carousel navigation keyboard for "/my" or "/won" auctions.
  *
  * @param {number} index - Current auction index.
  * @param {number} total - Total number of auctions.
- * @param {string} [prefix='my'] - Prefix for callback data ('my' or 'won').
+ * @param {string} [prefix='my'] - Prefix for callback data ('my', 'won', 'watchlist',
+ *   'created', or a /my tab: 'created_active' / 'created_finished').
  * @param {Object} [auction] - Optional auction object to add more buttons.
  * @returns {Object} Inline keyboard object.
  */
 export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
     const buttons = [];
+    // The seller's own lots, whether the old all-in-one list or one of the /my tabs.
+    const isSeller = prefix === 'created' || prefix.startsWith('created_');
     
-    if (prefix === 'created' && auction && auction.status === 'finished') {
+    if (isSeller && auction && auction.status === 'finished') {
         buttons.push([{
             text: t('bid.kb.request_restart'),
             callback_data: `request_restart:${auction.chat_id}:${auction.message_id}`,
@@ -444,7 +465,7 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
 
     // The seller can hand a lot whose winner didn't follow through to the next
     // bidder in line.
-    if (prefix === 'created' && auction && canOfferSecondChance(auction, auction.creator_id) && hasOtherBidder(auction)) {
+    if (isSeller && auction && canOfferSecondChance(auction, auction.creator_id) && hasOtherBidder(auction)) {
         buttons.push([{
             text: t('second_chance.kb.offer'),
             callback_data: `sc_ask:${auction.chat_id}:${auction.message_id}`
@@ -453,9 +474,9 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
 
     // The seller can report the winner of their lot and the winner the seller.
     // In these lists the viewer is the seller ('created') or the winner ('won').
-    if (auction && (prefix === 'created' || prefix === 'won')) {
-        const role = prefix === 'created' ? 'winner' : 'owner';
-        const viewerId = prefix === 'created' ? auction.creator_id : auction.leader_id;
+    if (auction && (isSeller || prefix === 'won')) {
+        const role = isSeller ? 'winner' : 'owner';
+        const viewerId = isSeller ? auction.creator_id : auction.leader_id;
 
         // ...and rate them, the same pairing as the ban request below.
         const rateButton = makeRateButton(auction, viewerId);
@@ -481,6 +502,9 @@ export function makeMyCarouselKb(index, total, prefix = 'my', auction = null) {
 
     if (prefix === 'created') {
         buttons.push([{text: t('stats.kb.summary'), callback_data: 'created_summary'}]);
+    } else if (isSeller) {
+        // The tabs carry the summary button themselves.
+        buttons.push([{text: t('common.back'), callback_data: 'my_tabs'}]);
     }
 
     return {inline_keyboard: buttons};
@@ -668,6 +692,7 @@ export function makeAdminSettingsDefaultsKb() {
             [{text: `📜 ${t('admin.def_rules_link')}`, callback_data: 'set_conf:RULES_LINK'}],
             [{text: `🏷 ${t('admin.def_categories')}`, callback_data: 'set_conf:CATEGORIES'}],
             [{text: `📝 ${t('admin.def_user_post_enabled')}`, callback_data: 'set_conf:USER_POST_ENABLED'}],
+            [{text: `🖼 ${t('admin.def_post_format')}`, callback_data: 'set_conf:POST_FORMAT'}],
             [{text: t('common.back'), callback_data: 'adm_settings', style: 'primary'}]
         ]
     };

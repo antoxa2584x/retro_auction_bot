@@ -296,6 +296,13 @@ export function registerSettingsHandlers(bot) {
                 return;
             }
 
+            if (key === 'POST_FORMAT') {
+                const current = q.getSetting.get('POST_FORMAT')?.value || 'rich';
+                q.setSetting.run('POST_FORMAT', current === 'classic' ? 'rich' : 'classic');
+                await sendSettingsDefaultsPanel(bot, chatId, from.id, true, messageId);
+                return;
+            }
+
             userSessions.set(from.id, key);
 
             let prompt = t('admin.enter_new_value', { key });
@@ -598,7 +605,8 @@ export async function sendSettingsDefaultsPanel(bot, chatId, userId, isEdit = fa
         t('admin.panel_settings_defaults_max_user_auctions', { value: q.getSetting.get('MAX_USER_AUCTIONS')?.value || '3' }) + '\n' +
         t('admin.panel_settings_defaults_rules_link', { value: q.getSetting.get('RULES_LINK')?.value || t('admin.not_set') }) + '\n' +
         t('admin.panel_settings_defaults_categories', { value: escapeHtml(getCategories().join(', ')) || t('admin.not_set') }) + '\n' +
-        t('admin.panel_settings_defaults_user_post_enabled', { value: q.getSetting.get('USER_POST_ENABLED')?.value || 'true' }) + '\n\n' +
+        t('admin.panel_settings_defaults_user_post_enabled', { value: q.getSetting.get('USER_POST_ENABLED')?.value || 'true' }) + '\n' +
+        t('admin.panel_settings_defaults_post_format', { value: t(`admin.post_format_${q.getSetting.get('POST_FORMAT')?.value === 'classic' ? 'classic' : 'rich'}`) }) + '\n\n' +
         t('admin.click_below_to_change');
 
     const kb = makeAdminSettingsDefaultsKb();

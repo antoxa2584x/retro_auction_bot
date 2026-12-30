@@ -68,6 +68,11 @@ export function makeFakeBot() {
         editMessageReplyMarkup: record('editMessageReplyMarkup'),
         editMessageCaption: async (caption, opts) => { assertTelegramHtml(caption); calls.push({ method: 'editMessageCaption', text: caption, opts }); return true; },
         editMessageText: async (text, opts) => { assertTelegramHtml(text); calls.push({ method: 'editMessageText', text, opts }); return true; },
+        sendRichMessage: async (chatId, richMessage, opts = {}) => {
+            calls.push({ method: 'sendRichMessage', chatId, richMessage, opts });
+            return { message_id: nextId++, chat: { id: chatId }, rich_message: { blocks: [] } };
+        },
+        editRichMessage: async (richMessage, opts) => { calls.push({ method: 'editRichMessage', richMessage, opts }); return true; },
         answerCallbackQuery: record('answerCallbackQuery'),
         deleteMessage: record('deleteMessage'),
         on(event, fn) { (listeners[event] ||= []).push(fn); },

@@ -1,6 +1,7 @@
 import schedule from 'node-schedule';
 import { q } from './db.js';
 import { makeEmptyFinishKb, winnerKeyboard } from '../utils/keyboards.js';
+import { RICH, editLotKeyboard, editLotText } from '../utils/lotPost.js';
 import { getContactNickname, CHANNEL_USERNAME } from "../config/env.js";
 import { getAuctionLink, escapeHtml, formatUserLink, formatContactLink, truncateCaption, setStatusTag, userHref } from '../utils/utils.js';
 import { t, getCurrency } from './i18n.js';
@@ -519,7 +520,20 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
             });
             try {
                 try {
-                    await (freshRow.photo_id ? editCaption() : editText());
+                    if (freshRow.post_kind === RICH) {
+                        // A rich post is rewritten whole anyway, so the final
+                        // buttons go in the same edit instead of a second one.
+                        const finalKb = (withLink) => freshRow.leader_id
+                            ? winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price, withLink)
+                            : makeEmptyFinishKb();
+                        await editLotText(bot, freshRow, updatedText, finalKb(true)).catch(err => {
+                            if (!err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) throw err;
+                            return editLotText(bot, freshRow, updatedText, finalKb(false));
+                        });
+                        keyboardDone();
+                    } else {
+                        await (freshRow.photo_id ? editCaption() : editText());
+                    }
                 } catch (err) {
                     // photo_id can disagree with the actual message (post re-sent or
                     // edited by hand) — try the other edit method before giving up.
@@ -548,16 +562,14 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
 
     if (freshRow.leader_id) {
         try {
-            if (!skipKeyboardEdit()) await bot.editMessageReplyMarkup(
-                winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price),
-                { chat_id: chat_id, message_id: message_id }
+            if (!skipKeyboardEdit()) await editLotKeyboard(bot, chat_id, message_id,
+                winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price)
             ).then(keyboardDone).catch(async (err) => {
                 if (await rescheduleIfLimit(err)) return;
                 if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
                     // Privacy settings prevent profile link, retry without it
-                    await bot.editMessageReplyMarkup(
-                        winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price, false),
-                        { chat_id: chat_id, message_id: message_id }
+                    await editLotKeyboard(bot, chat_id, message_id,
+                        winnerKeyboard(freshRow.leader_id, freshRow.leader_name, freshRow.current_price, false)
                     ).then(keyboardDone).catch(async (e) => {
                         if (await rescheduleIfLimit(e)) return;
                         if (e.message.includes('message is not modified')) keyboardDone();
@@ -634,9 +646,8 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
         }
     } else {
         try {
-            if (!skipKeyboardEdit()) await bot.editMessageReplyMarkup(
-                makeEmptyFinishKb(),
-                { chat_id: chat_id, message_id: message_id }
+            if (!skipKeyboardEdit()) await editLotKeyboard(bot, chat_id, message_id,
+                makeEmptyFinishKb()
             ).then(keyboardDone).catch(async (err) => {
                 if (await rescheduleIfLimit(err)) return;
                 if (err.message.includes('message is not modified')) {
@@ -684,9 +695,8 @@ export async function closeAuction(bot, chat_id, message_id, force = false) {
  * @param {Object} row - The auction row, with the new winner.
  */
 export async function refreshWinnerKeyboard(bot, row) {
-    const opts = { chat_id: row.chat_id, message_id: row.message_id };
-    const edit = (withLink) => bot.editMessageReplyMarkup(
-        winnerKeyboard(row.leader_id, row.leader_name, row.current_price, withLink), opts);
+    const edit = (withLink) => editLotKeyboard(bot, row.chat_id, row.message_id,
+        winnerKeyboard(row.leader_id, row.leader_name, row.current_price, withLink));
     try {
         await edit(true).catch(err => {
             if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) return edit(false);

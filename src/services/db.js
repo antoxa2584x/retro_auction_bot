@@ -316,7 +316,15 @@ const migrations = [
     { name: 'close_notified', type: 'INTEGER DEFAULT 0' },
     // One of the CATEGORIES setting's names, picked in the posting wizard; the
     // website filters on it. NULL for lots posted before categories existed.
-    { name: 'category', type: 'TEXT' }
+    { name: 'category', type: 'TEXT' },
+    // 'rich' for a lot posted as a rich message (photo slideshow and buttons
+    // inside the post), NULL for the classic photo + caption + inline keyboard.
+    // Every edit of the post branches on it: the two kinds are edited differently.
+    { name: 'post_kind', type: 'TEXT' },
+    // JSON of the inline keyboard last rendered into a rich post. A rich post is
+    // always rewritten whole, so a text-only edit needs the buttons it already
+    // shows, and a button-only edit takes the text from full_text.
+    { name: 'post_kb', type: 'TEXT' }
 ];
 
 const supportColumns = db.prepare("PRAGMA table_info(support_messages)").all();
@@ -493,6 +501,19 @@ export const q = {
    * @type {import('better-sqlite3').Statement}
    */
   setGalleryMsgIds: db.prepare(`UPDATE auctions SET gallery_msg_ids=? WHERE chat_id=? AND message_id=?`),
+
+  /**
+   * Marks an auction's channel post as a rich message. Run right after
+   * insertAuction, which (INSERT OR REPLACE) resets it to NULL.
+   * @type {import('better-sqlite3').Statement}
+   */
+  setPostKind: db.prepare(`UPDATE auctions SET post_kind=? WHERE chat_id=? AND message_id=?`),
+
+  /**
+   * Stores the keyboard last rendered into a rich post (JSON).
+   * @type {import('better-sqlite3').Statement}
+   */
+  setPostKb: db.prepare(`UPDATE auctions SET post_kb=? WHERE chat_id=? AND message_id=?`),
 
   /**
    * Retrieves an auction by its chat ID and message ID.
@@ -774,6 +795,31 @@ export const q = {
       FROM auctions
      WHERE creator_id=?
      ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, message_id DESC
+  `),
+
+  /**
+   * A seller's running lots for the /my "active" tab, the one ending soonest first.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getCreatedActiveAuctions: db.prepare(`
+    SELECT * FROM auctions WHERE creator_id=? AND status='active' ORDER BY end_at ASC, message_id DESC
+  `),
+
+  /**
+   * A seller's finished lots for the /my "finished" tab, newest first.
+   * @type {import('better-sqlite3').Statement}
+   */
+  getCreatedFinishedAuctions: db.prepare(`
+    SELECT * FROM auctions WHERE creator_id=? AND status='finished' ORDER BY message_id DESC
+  `),
+
+  /**
+   * How many lots a seller has running and finished, for the /my tab labels.
+   * @type {import('better-sqlite3').Statement}
+   */
+  countCreatedAuctionsByStatus: db.prepare(`
+    SELECT COALESCE(SUM(status='active'), 0) AS active, COALESCE(SUM(status='finished'), 0) AS finished
+      FROM auctions WHERE creator_id=?
   `),
 
   // Admin related

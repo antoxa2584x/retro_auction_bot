@@ -36,6 +36,7 @@ import {
 } from '../../utils/utils.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { attachAuctionKeyboard, restoreAuctionKeyboards, isKeyboardSweepRunning } from '../../utils/publish.js';
+import { sendLotPost, editLotKeyboard } from '../../utils/lotPost.js';
 import { isBanned, isAdminUser } from '../../services/bans.js';
 import { formatRatingSummary, formatRecentComments } from '../../services/ratings.js';
 import { notifyNewAuction } from '../../services/alerts.js';
@@ -323,17 +324,8 @@ export function registerManageHandlers(bot) {
 
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                let newMsg;
-                if (a.photo_id) {
-                    newMsg = await bot.sendPhoto(targetChatId, a.photo_id, {
-                        caption: truncateCaption(updatedFullText),
-                        parse_mode: 'HTML'
-                    });
-                } else {
-                    newMsg = await bot.sendMessage(targetChatId, updatedFullText, {
-                        parse_mode: 'HTML'
-                    });
-                }
+                const sent = await sendLotPost(bot, targetChatId, { text: updatedFullText, photoIds });
+                const newMsg = sent.msg;
 
                 // Insert synchronously right after the send (before any further
                 // await) so the row with the real message_id exists before the
@@ -355,6 +347,7 @@ export function registerManageHandlers(bot) {
                     creator_id: a.creator_id,
                     category: a.category || null
                 });
+                if (sent.kind) q.setPostKind.run(sent.kind, targetChatId, newMsg.message_id);
 
                 verifyAuctionStored('restart_request_approval', targetChatId, newMsg.message_id, {
                     creator_id: a.creator_id,
@@ -373,7 +366,8 @@ export function registerManageHandlers(bot) {
 
                 // Repost the additional photos as a gallery under the new post and
                 // remember their message_ids so a future restart can clean them up.
-                if (photoIds.length > 1) {
+                // A rich post already holds every photo in its slideshow.
+                if (!sent.kind && photoIds.length > 1) {
                     try {
                         const galleryMsgs = await sendAuctionGallery(bot, targetChatId, photoIds, newMsg.message_id);
                         if (Array.isArray(galleryMsgs) && galleryMsgs.length > 0) {
@@ -642,16 +636,8 @@ export function registerManageHandlers(bot) {
 
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                if (photoIds.length > 0) {
-                    sentMsg = await bot.sendPhoto(channelId, photoIds[0], {
-                        caption: truncateCaption(auctionPost),
-                        parse_mode: 'HTML'
-                    });
-                } else {
-                    sentMsg = await bot.sendMessage(channelId, auctionPost, {
-                        parse_mode: 'HTML'
-                    });
-                }
+                const sent = await sendLotPost(bot, channelId, { text: auctionPost, photoIds });
+                sentMsg = sent.msg;
 
                 // Insert synchronously right after the send (before any further
                 // await) so the row with the real message_id exists before
@@ -673,6 +659,7 @@ export function registerManageHandlers(bot) {
                     creator_id: p.user_id,
                     category: p.category || null
                 });
+                if (sent.kind) q.setPostKind.run(sent.kind, channelId, sentMsg.message_id);
                 posted = true;
 
                 verifyAuctionStored('pending_approval', channelId, sentMsg.message_id, {
@@ -691,7 +678,8 @@ export function registerManageHandlers(bot) {
                     extra: { pending_id: Number(id), creator_id: p.user_id }
                 });
 
-                if (photoIds.length > 1) {
+                // A rich post already holds every photo in its slideshow.
+                if (!sent.kind && photoIds.length > 1) {
                     const galleryMsgs = await sendAuctionGallery(bot, channelId, photoIds, sentMsg.message_id);
                     if (Array.isArray(galleryMsgs) && galleryMsgs.length > 0) {
                         q.setGalleryMsgIds.run(galleryMsgs.map(m => m.message_id).join(','), channelId, sentMsg.message_id);
@@ -1029,17 +1017,8 @@ export function registerManageHandlers(bot) {
 
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                let newMsg;
-                if (a.photo_id) {
-                    newMsg = await bot.sendPhoto(targetChatId, a.photo_id, {
-                        caption: truncateCaption(updatedFullText),
-                        parse_mode: 'HTML'
-                    });
-                } else {
-                    newMsg = await bot.sendMessage(targetChatId, updatedFullText, {
-                        parse_mode: 'HTML'
-                    });
-                }
+                const sent = await sendLotPost(bot, targetChatId, { text: updatedFullText, photoIds });
+                const newMsg = sent.msg;
 
                 // Insert synchronously right after the send (before any further
                 // await) so the row with the real message_id exists before the
@@ -1061,6 +1040,7 @@ export function registerManageHandlers(bot) {
                     creator_id: a.creator_id,
                     category: a.category || null
                 });
+                if (sent.kind) q.setPostKind.run(sent.kind, targetChatId, newMsg.message_id);
 
                 verifyAuctionStored('admin_restart', targetChatId, newMsg.message_id, {
                     creator_id: a.creator_id,
@@ -1079,7 +1059,8 @@ export function registerManageHandlers(bot) {
 
                 // Repost the additional photos as a gallery under the new post and
                 // remember their message_ids so a future restart can clean them up.
-                if (photoIds.length > 1) {
+                // A rich post already holds every photo in its slideshow.
+                if (!sent.kind && photoIds.length > 1) {
                     try {
                         const galleryMsgs = await sendAuctionGallery(bot, targetChatId, photoIds, newMsg.message_id);
                         if (Array.isArray(galleryMsgs) && galleryMsgs.length > 0) {
@@ -1242,10 +1223,10 @@ export function registerManageHandlers(bot) {
                         newKb = makeEmptyFinishKb();
                     }
                 }
-                await bot.editMessageReplyMarkup(newKb, { chat_id: targetChatId, message_id: targetMsgId }).catch(async (err) => {
+                await editLotKeyboard(bot, targetChatId, targetMsgId, newKb).catch(async (err) => {
                     if (err.message.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
                         const fallbackKb = winnerKeyboard(res.newLeaderId, res.newLeaderName, res.newPrice, false);
-                        await bot.editMessageReplyMarkup(fallbackKb, { chat_id: targetChatId, message_id: targetMsgId }).catch(e => {
+                        await editLotKeyboard(bot, targetChatId, targetMsgId, fallbackKb).catch(e => {
                             console.error(`Failed to update fallback winner keyboard after undo bid:`, e.message);
                         });
                     } else if (!err.message.includes('message is not modified')) {

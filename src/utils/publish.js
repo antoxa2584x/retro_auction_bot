@@ -1,4 +1,5 @@
 import { makeKb } from './keyboards.js';
+import { editLotKeyboard } from './lotPost.js';
 import { q } from '../services/db.js';
 import { logError, logInfo, logWarn } from '../services/logger.js';
 
@@ -145,7 +146,7 @@ async function sweepAuctionKeyboards(bot) {
  */
 async function attemptAttach(bot, kb, chatId, messageId) {
     try {
-        await bot.editMessageReplyMarkup(kb, { chat_id: chatId, message_id: messageId });
+        await editLotKeyboard(bot, chatId, messageId, kb);
         return { done: true, changed: true };
     } catch (e) {
         // The post already carries this exact keyboard — the goal, reached by

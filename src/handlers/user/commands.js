@@ -1,5 +1,5 @@
 import { q } from '../../services/db.js';
-import { getAuctionLink, truncateCaption, formatUserLinkById, userHref } from '../../utils/utils.js';
+import { getAuctionLink, truncateCaption, formatUserLinkById, userHref, safeEditMessage } from '../../utils/utils.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { TZ } from "../../config/env.js";
 import { closeAuction } from "../../services/scheduler.js";
@@ -7,8 +7,9 @@ import { logAuctionNotFound } from '../../services/diagnostics.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { 
     confirmBidKb, 
-    makeMyCarouselKb, 
-    makeNotifyKb, 
+    makeMyCarouselKb,
+    makeMyLotsTabsKb,
+    makeNotifyKb,
     makeUserMenuKb, 
     makeAdminRestartRequestKb,
     makeUserRestartCancelKb,
@@ -348,11 +349,36 @@ export function registerUserCommands(bot) {
             });
         }
     }
-    // Auctions the user posted, active first, then finished.
+    /**
+     * The carousels a user can page through: where each one's lots come from,
+     * what to say when it's empty and how a lot is captioned. The key is also
+     * the callback prefix of its prev/next buttons.
+     */
+    const CAROUSELS = {
+        my: { list: (u) => q.getParticipatingAuctions.all(u), empty: 'bid.no_my_active', format: (a, u) => formatMyAuctionCaption(a, u) },
+        won: { list: (u) => q.getWonAuctions.all(u), empty: 'bid.no_won', format: (a) => formatWonAuctionCaption(a) },
+        watchlist: { list: (u) => q.getWatchlistAuctions.all(u), empty: 'bid.no_watchlist', format: (a) => formatWatchlistAuctionCaption(a) },
+        // Everything the user posted, from before /my had tabs: old messages still page through it.
+        created: { list: (u) => q.getCreatedAuctions.all(u), empty: 'bid.no_created', format: (a) => formatCreatedAuctionCaption(a) },
+        created_active: { list: (u) => q.getCreatedActiveAuctions.all(u), empty: 'bid.no_created_active', format: (a) => formatCreatedAuctionCaption(a) },
+        created_finished: { list: (u) => q.getCreatedFinishedAuctions.all(u), empty: 'bid.no_created_finished', format: (a) => formatCreatedAuctionCaption(a) },
+    };
+    const CAROUSEL_NAV = new RegExp(`^(${Object.keys(CAROUSELS).join('|')})_(prev|next):(\\d+)$`);
+
+    /** The /my tabs: the user's running, finished and still-in-review lots, with counts. */
+    function myTabs(userId) {
+        const { active, finished } = q.countCreatedAuctionsByStatus.get(userId);
+        const drafts = q.countPendingAuctionsByUser.get(userId).count;
+        return {
+            text: t('bid.my_tabs_header'),
+            opts: { parse_mode: 'HTML', reply_markup: makeMyLotsTabsKb({ active, finished, drafts }) }
+        };
+    }
+
+    // Auctions the user posted, split into running, finished and awaiting review.
     bot.onText(/^\/my$/, async (msg) => {
-        const userId = msg.from.id;
-        await sendAuctionCarousel(msg.chat.id, q.getCreatedAuctions.all(userId),
-            'bid.no_created', 'created', formatCreatedAuctionCaption);
+        const { text, opts } = myTabs(msg.from.id);
+        await bot.sendMessage(msg.chat.id, text, opts);
     });
     // Active auctions the user has bid on.
     bot.onText(/^\/bids$/, async (msg) => {
@@ -365,33 +391,14 @@ export function registerUserCommands(bot) {
         const chatId = message.chat.id;
         const messageId = message.message_id;
         const userId = from.id;
-        const myCarouselMatch = data.match(/^my_(prev|next):(\d+)$/);
-        const wonCarouselMatch = data.match(/^won_(prev|next):(\d+)$/);
-        const watchlistCarouselMatch = data.match(/^watchlist_(prev|next):(\d+)$/);
-        const createdCarouselMatch = data.match(/^created_(prev|next):(\d+)$/);
-        if (myCarouselMatch || wonCarouselMatch || watchlistCarouselMatch || createdCarouselMatch) {
-            const isWon = !!wonCarouselMatch;
-            const isWatchlist = !!watchlistCarouselMatch;
-            const isCreated = !!createdCarouselMatch;
-            const match = isWon ? wonCarouselMatch : (isWatchlist ? watchlistCarouselMatch : (isCreated ? createdCarouselMatch : myCarouselMatch));
-            const action = match[1];
-            const currentIndex = parseInt(match[2], 10);
-            let auctions, noItemsKey;
-            if (isWon) {
-                auctions = q.getWonAuctions.all(userId);
-                noItemsKey = 'bid.no_won';
-            } else if (isWatchlist) {
-                auctions = q.getWatchlistAuctions.all(userId);
-                noItemsKey = 'bid.no_watchlist';
-            } else if (isCreated) {
-                auctions = q.getCreatedAuctions.all(userId);
-                noItemsKey = 'bid.no_created';
-            } else {
-                auctions = q.getParticipatingAuctions.all(userId);
-                noItemsKey = 'bid.no_my_active';
-            }
+        const carouselMatch = data.match(CAROUSEL_NAV);
+        if (carouselMatch) {
+            const [, prefix, action, index] = carouselMatch;
+            const carousel = CAROUSELS[prefix];
+            const currentIndex = parseInt(index, 10);
+            const auctions = carousel.list(userId);
             if (auctions.length === 0) {
-                await bot.answerCallbackQuery(query.id, { text: t(noItemsKey), show_alert: true }).catch(() => {});
+                await bot.answerCallbackQuery(query.id, { text: t(carousel.empty), show_alert: true }).catch(() => {});
                 return bot.deleteMessage(chatId, messageId).catch(() => {});
             }
             let nextIndex;
@@ -401,20 +408,7 @@ export function registerUserCommands(bot) {
                 nextIndex = (currentIndex + 1) % auctions.length;
             }
             const a = auctions[nextIndex];
-            let caption, prefix;
-            if (isWon) {
-                caption = formatWonAuctionCaption(a);
-                prefix = 'won';
-            } else if (isWatchlist) {
-                caption = formatWatchlistAuctionCaption(a);
-                prefix = 'watchlist';
-            } else if (isCreated) {
-                caption = formatCreatedAuctionCaption(a);
-                prefix = 'created';
-            } else {
-                caption = formatMyAuctionCaption(a, userId);
-                prefix = 'my';
-            }
+            const caption = carousel.format(a, userId);
             const replyMarkup = makeMyCarouselKb(nextIndex, auctions.length, prefix, a);
             await bot.answerCallbackQuery(query.id).catch(() => {});
             try {
@@ -466,31 +460,39 @@ export function registerUserCommands(bot) {
             await bot.sendMessage(chatId, formatSellerSummary(userId), { parse_mode: 'HTML' });
             return;
         }
-        if (data === 'menu_won' || data === 'menu_my' || data === 'menu_watchlist' || data === 'menu_created') {
+        if (data === 'menu_won' || data === 'menu_my' || data === 'menu_watchlist') {
             await bot.answerCallbackQuery(query.id).catch(() => {});
-            let auctions, noItemsKey, prefix, formatter;
-            if (data === 'menu_won') {
-                auctions = q.getWonAuctions.all(userId);
-                noItemsKey = 'bid.no_won';
-                prefix = 'won';
-                formatter = formatWonAuctionCaption;
-            } else if (data === 'menu_watchlist') {
-                auctions = q.getWatchlistAuctions.all(userId);
-                noItemsKey = 'bid.no_watchlist';
-                prefix = 'watchlist';
-                formatter = formatWatchlistAuctionCaption;
-            } else if (data === 'menu_created') {
-                auctions = q.getCreatedAuctions.all(userId);
-                noItemsKey = 'bid.no_created';
-                prefix = 'created';
-                formatter = formatCreatedAuctionCaption;
+            const prefix = data.slice('menu_'.length);
+            const carousel = CAROUSELS[prefix];
+            await sendAuctionCarousel(chatId, carousel.list(userId), carousel.empty, prefix, (a) => carousel.format(a, userId));
+            return;
+        }
+        // The /my tabs, opened from the menu (edits it in place) or from a
+        // carousel's back button (a photo can't turn into text, so it's replaced).
+        if (data === 'menu_created' || data === 'my_tabs') {
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            const { text, opts } = myTabs(userId);
+            if (data === 'menu_created' && !message.photo) {
+                await safeEditMessage(bot, chatId, messageId, text, opts)
+                    .catch(() => bot.sendMessage(chatId, text, opts).catch(() => {}));
             } else {
-                auctions = q.getParticipatingAuctions.all(userId);
-                noItemsKey = 'bid.no_my_active';
-                prefix = 'my';
-                formatter = (a) => formatMyAuctionCaption(a, userId);
+                await bot.deleteMessage(chatId, messageId).catch(() => {});
+                await bot.sendMessage(chatId, text, opts);
             }
-            await sendAuctionCarousel(chatId, auctions, noItemsKey, prefix, formatter);
+            return;
+        }
+        const tabMatch = data.match(/^my_tab:(active|finished)$/);
+        if (tabMatch) {
+            const prefix = `created_${tabMatch[1]}`;
+            const carousel = CAROUSELS[prefix];
+            const auctions = carousel.list(userId);
+            if (auctions.length === 0) {
+                await bot.answerCallbackQuery(query.id, { text: t(carousel.empty), show_alert: true }).catch(() => {});
+                return;
+            }
+            await bot.answerCallbackQuery(query.id).catch(() => {});
+            await bot.deleteMessage(chatId, messageId).catch(() => {});
+            await sendAuctionCarousel(chatId, auctions, carousel.empty, prefix, (a) => carousel.format(a, userId));
             return;
         }
         if (data.startsWith('request_restart:')) {

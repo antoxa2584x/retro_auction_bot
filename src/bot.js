@@ -2,9 +2,9 @@
  * Main entry point of the Telegram Auction Bot.
  * Initializes the bot, loads settings, registers handlers, and restores jobs.
  */
-import TelegramBot from 'node-telegram-bot-api';
 import schedule from 'node-schedule';
 import { BOT_TOKEN, TZ, setBotUsername } from './config/env.js';
+import { TelegramClient } from './services/telegram.js';
 import { registerCallbackHandler } from './handlers/callbacks.js';
 import { registerChannelPostHandler } from './handlers/channelPost.js';
 import { registerAdminHandlers } from './handlers/admin.js';
@@ -30,7 +30,7 @@ if (dbCurrency) {
     setCurrency(dbCurrency);
 }
 
-const bot = new TelegramBot(BOT_TOKEN, { polling: true });
+const bot = new TelegramClient(BOT_TOKEN);
 
 // Every feature module adds its own callback_query/message listener, which is
 // past Node's default of 10 and only triggers a spurious leak warning.
@@ -62,8 +62,8 @@ bot.on('polling_error', (error) => {
     console.error('Polling error:', error.code, error.message);
 });
 
-// Safety net: node-telegram-bot-api does not catch rejections thrown inside
-// async event listeners. Without this an unhandled rejection (e.g. a user who
+// Safety net: the client does not catch rejections thrown inside async
+// event listeners. Without this an unhandled rejection (e.g. a user who
 // blocked the bot mid-handler) would crash the whole process.
 process.on('unhandledRejection', (reason) => {
     console.error('Unhandled promise rejection:', reason?.message || reason);
@@ -86,6 +86,9 @@ flushHeldMessages(bot).catch(e => console.error('Held message flush failed:', e.
 
 // Read-only API for the website's /auctions page
 startWebServer(bot);
+
+// Last, so every listener above is in place before the first update arrives.
+bot.startPolling();
 
 console.log('Auction bot started. Timezone:', TZ);
 logInfo('bot_started', { timezone: TZ, pid: process.pid, log_retention_days: LOG_RETENTION_DAYS });
