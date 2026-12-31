@@ -1156,15 +1156,16 @@ export function makeAdminAuctionActionKb(chatId, messageId, status, auction = nu
 export function confirmBidKb(chatId, msgId, price) {
     return {
         inline_keyboard: [
+            // On a row of its own: next to another button the price got cut off.
             [
                 {
                     text: t('bid.kb.confirm', {price}),
                     callback_data: `confbid:${chatId}:${msgId}:${price}`,
                     style: 'success'
-                },
-                {text: t('bid.kb.manual'), callback_data: `manualbid:${chatId}:${msgId}`, style: 'primary'}
+                }
             ],
             [
+                {text: t('bid.kb.manual'), callback_data: `manualbid:${chatId}:${msgId}`, style: 'primary'},
                 {text: t('bid.kb.cancel'), callback_data: 'cancelbid', style: 'danger'}
             ]
         ]
@@ -1182,12 +1183,15 @@ export function confirmBidKb(chatId, msgId, price) {
 export function confirmManualBidKb(chatId, msgId, price) {
     return {
         inline_keyboard: [
+            // On a row of its own, like confirmBidKb, so the price fits.
             [
                 {
                     text: t('bid.kb.confirm', {price}),
                     callback_data: `confbid:${chatId}:${msgId}:${price}`,
                     style: 'success'
-                },
+                }
+            ],
+            [
                 {text: t('bid.kb.cancel'), callback_data: 'cancelbid', style: 'danger'}
             ]
         ]

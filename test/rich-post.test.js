@@ -5,7 +5,7 @@ import { isolate, makeFakeBot } from './helpers/setup.js';
 isolate();
 const { db, q } = await import('../src/services/db.js');
 const { InputFile, TelegramApiError } = await import('node-telegram-bot-api');
-const { captionToRichHtml, keyboardToRichHtml, buildRichLot, sendLotPost, editLotKeyboard, editLotText, RICH } =
+const { captionToRichHtml, keyboardToRichHtml, buildRichLot, splitTitle, splitLotBody, sendLotPost, sendBidConfirm, editBidConfirm, editLotKeyboard, editLotText, RICH } =
     await import('../src/utils/lotPost.js');
 const { closeAuction } = await import('../src/services/scheduler.js');
 
@@ -61,9 +61,82 @@ test('several photos go in a slideshow, one photo stands alone', () => {
 });
 
 test('the watermarked upload replaces the main photo only', () => {
-    const msg = buildRichLot('text', ['A', 'B'], null, Buffer.from('jpeg'));
+    const msg = buildRichLot('text', ['A', 'B'], null, { mainUpload: Buffer.from('jpeg') });
     assert.ok(msg.media[0].media.media instanceof InputFile);
     assert.equal(msg.media[1].media.media, 'B');
+});
+
+const LOT_TEXT = '🎮 Аукціон! #активний\n\nGame Boy &amp; Zelda\n\nКартридж у гарному стані\n\n' +
+    'Лот від адміна - <a href="https://t.me/x">@x</a>\n\n' +
+    '🔸 Мінімальна ставка: <b>500 грн</b>\n🔸 Крок ставки: <b>25 грн</b>\n🕘 Завершення аукціону: <b>04.01 о 21:00</b>\n' +
+    '♻️ Тип аукціону: <b>з продовженням</b> — кожна ставка в останні 5 хв продовжує аукціон ще на 5 хв\n\n' +
+    'Щоб зробити ставку, достатньо натиснути кнопку під цим постом';
+
+test('the lot name becomes a heading after the post header, shown once', () => {
+    const { html } = buildRichLot(LOT_TEXT, ['A', 'B'], null, { title: 'Game Boy &amp; Zelda' });
+    assert.match(html, /<\/tg-slideshow>\n<p>🎮 Аукціон! #активний<\/p>\n<h3>Game Boy &amp; Zelda<\/h3>\n<p>Картридж у гарному стані<br\/><br\/>Лот від адміна/);
+    assert.equal(html.match(/Game Boy/g).length, 1, 'the name is shown once');
+});
+
+test('the bid details become a table, the terms fold into details', () => {
+    const { html } = buildRichLot(LOT_TEXT, ['A'], null, { title: 'Game Boy &amp; Zelda' });
+    assert.match(html, /<\/a><\/p>\n<p><br\/><\/p>\n<table compact>/);
+    assert.doesNotMatch(html, /<hr/, 'no divider');
+    assert.match(html, /<\/table>\n<details>/, 'no blank line above the details block');
+    assert.match(html, /<tr><td>🔸 Мінімальна ставка<\/td><td><b>500 грн<\/b><\/td><\/tr>/);
+    assert.match(html, /<tr><td>🕘 Завершення аукціону<\/td><td><b>04.01 о 21:00<\/b><\/td><\/tr>/);
+    assert.match(html, /<tr><td>♻️ Тип аукціону<\/td><td><b>з продовженням<\/b><\/td><\/tr><\/table>/, 'the type keeps only its value');
+    assert.match(html, /<details><summary>ℹ️ Детальніше<\/summary><p><b>з продовженням<\/b> — кожна ставка.*?<\/p><p><br\/><\/p><p>Щоб зробити ставку.*?<\/p><\/details>/);
+    assert.doesNotMatch(html, /🔸 Мінімальна ставка: /, 'no caption-style detail lines left');
+});
+
+test('the sections are read from the text as posted', () => {
+    const { description, rows, notes, footer } = splitLotBody(splitTitle(LOT_TEXT, 'Game Boy &amp; Zelda').after);
+    assert.equal(description, 'Картридж у гарному стані\n\nЛот від адміна - <a href="https://t.me/x">@x</a>');
+    assert.deepEqual(rows.map(r => r[0]), ['🔸 Мінімальна ставка', '🔸 Крок ставки', '🕘 Завершення аукціону', '♻️ Тип аукціону']);
+    assert.equal(notes.length, 1);
+    assert.match(footer, /^Щоб зробити ставку/);
+});
+
+test('text without bid details keeps the plain layout', () => {
+    assert.equal(splitLotBody('just a description\n\nmore'), null);
+    const { html } = buildRichLot('Header\n\nName\n\njust a description', [], null, { title: 'Name' });
+    assert.doesNotMatch(html, /<table|<hr|<details/);
+    assert.match(html, /<p>just a description<\/p>/);
+});
+
+test('a finished lot shows what it sold for, or that nobody bid, under the name', () => {
+    const sold = buildRichLot(LOT_TEXT, [], null, { title: 'Game Boy &amp; Zelda', outcome: { sold: true, price: 750 } }).html;
+    assert.match(sold, /<\/h3>\n<aside>🏆 Продано за <b>750 .+?<\/b><\/aside>/);
+    const unsold = buildRichLot(LOT_TEXT, [], null, { title: 'Game Boy &amp; Zelda', outcome: { sold: false } }).html;
+    assert.match(unsold, /<aside>🏁 Ставок не було<\/aside>/);
+    assert.doesNotMatch(buildRichLot(LOT_TEXT, [], null, { title: 'x' }).html, /<aside>/, 'running lots have no banner');
+});
+
+test('the name is matched through formatting, and only its own line goes', () => {
+    const parts = splitTitle('Header\n\n<b>Game Boy</b>\nline right after\n\nrest', 'Game Boy');
+    assert.deepEqual(parts, { before: 'Header', heading: '<h3>Game Boy</h3>', after: 'line right after\n\nrest' });
+});
+
+test('without a title, or when the name is not a line of its own, the text stays whole', () => {
+    assert.deepEqual(splitTitle(LOT_TEXT, ''), { before: '', heading: '', after: LOT_TEXT });
+    assert.deepEqual(splitTitle(LOT_TEXT, 'Something else'), { before: '', heading: '<h3>Something else</h3>', after: LOT_TEXT });
+});
+
+test('a rich edit keeps the heading, from the stored title', async () => {
+    const bot = makeFakeBot();
+    const id = insertLot();
+    db.prepare('UPDATE auctions SET full_text=? WHERE chat_id=? AND message_id=?').run(LOT_TEXT.replace('Game Boy &amp; Zelda', 'Game Boy'), CHANNEL, id);
+    await editLotKeyboard(bot, CHANNEL, id, kb);
+    const call = bot.calls.find(c => c.method === 'editRichMessage');
+    assert.match(call.richMessage.html, /<h3>Game Boy<\/h3>/);
+    assert.equal(call.richMessage.html.match(/Game Boy/g).length, 1);
+});
+
+test('a new rich lot carries its heading', async () => {
+    const bot = makeFakeBot();
+    await sendLotPost(bot, CHANNEL, { text: LOT_TEXT, title: 'Game Boy &amp; Zelda', photoIds: ['A'] });
+    assert.match(bot.calls[0].richMessage.html, /<h3>Game Boy &amp; Zelda<\/h3>/);
 });
 
 test('new lots go out as one rich message with every photo', async () => {
@@ -195,4 +268,51 @@ test('closing a rich lot flips its tag and shows the winner inside the post', as
     assert.match(edits[0].richMessage.html, /#завершений/);
     assert.match(edits[0].richMessage.html, /🏆 650/);
     assert.equal(bot.calls.filter(c => c.method === 'editMessageReplyMarkup' || c.method === 'editMessageCaption').length, 0);
+});
+
+test('the buttons follow what is above them directly', () => {
+    assert.match(buildRichLot('text', [], kb).html, /<p>text<\/p>\n<tg-button-row>/);
+    assert.match(buildRichLot(LOT_TEXT, [], kb, { title: 'Game Boy &amp; Zelda' }).html, /<\/details>\n<tg-button-row>/);
+});
+
+const confirmKb = { inline_keyboard: [[{ text: '✅ 305', callback_data: 'confbid:-1:2:305', style: 'success' }]] };
+
+test('a bid confirmation is the lot laid out with the amount, rating and buttons', async () => {
+    const bot = makeFakeBot();
+    const id = insertLot();
+    db.prepare('UPDATE auctions SET full_text=?, title=? WHERE chat_id=? AND message_id=?').run(LOT_TEXT, 'Game Boy &amp; Zelda', CHANNEL, id);
+    await sendBidConfirm(bot, 777, q.getAuction.get(CHANNEL, id), {
+        banner: '💰 Ваша ставка: <b>305</b>', kb: confirmKb, note: '⭐ Рейтинг продавця: 5', classicText: 'classic'
+    });
+    const { chatId, richMessage } = bot.calls[0];
+    assert.equal(chatId, 777);
+    assert.match(richMessage.html, /<\/tg-slideshow>\n<aside>💰 Ваша ставка: <b>305<\/b><\/aside>\n<p>🎮 Аукціон!/, 'the amount right after the photos');
+    assert.match(richMessage.html, /<\/details>\n<p>⭐ Рейтинг продавця: 5<\/p>\n<tg-button-row><tg-button type="callback_data" data="confbid:-1:2:305"/);
+    assert.equal(richMessage.media.length, 2, 'every photo of the lot');
+});
+
+test('with rich posts off, the confirmation stays a classic photo with caption', async () => {
+    q.setSetting.run('POST_FORMAT', 'classic');
+    try {
+        const bot = makeFakeBot();
+        await sendBidConfirm(bot, 777, q.getAuction.get(CHANNEL, insertLot()), { banner: 'x', kb: confirmKb, classicText: '<b>classic</b>' });
+        assert.equal(bot.calls[0].method, 'sendPhoto');
+        assert.equal(bot.calls[0].opts.caption, '<b>classic</b>');
+    } finally {
+        q.setSetting.run('POST_FORMAT', 'rich');
+    }
+});
+
+test('a confirmation is edited in the form it was sent', async () => {
+    const row = q.getAuction.get(CHANNEL, insertLot());
+    const rich = makeFakeBot();
+    await editBidConfirm(rich, { chat: { id: 777 }, message_id: 5, rich_message: { blocks: [] } }, row, { banner: '✅ done', classicText: 'done' });
+    assert.equal(rich.calls[0].method, 'editRichMessage');
+    assert.match(rich.calls[0].richMessage.html, /<aside>✅ done<\/aside>/);
+    assert.doesNotMatch(rich.calls[0].richMessage.html, /tg-button/, 'no buttons once the bid is in');
+
+    const classic = makeFakeBot();
+    await editBidConfirm(classic, { chat: { id: 777 }, message_id: 5, photo: [{}], caption: 'old' }, row, { banner: 'x', classicText: '✅ done' });
+    assert.equal(classic.calls[0].method, 'editMessageCaption');
+    assert.equal(classic.calls[0].text, '✅ done');
 });

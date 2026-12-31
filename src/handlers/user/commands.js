@@ -17,6 +17,7 @@ import {
     makeUserRestartTimeKb
 } from '../../utils/keyboards.js';
 import { registerUserPostHandlers, handleUserPostInput, beginUserPost } from './post.js';
+import { sendBidConfirm } from '../../utils/lotPost.js';
 import { registerSupportHandlers, handleSupportInput } from './support.js';
 import { registerBanRequestHandlers, handleBanRequestInput } from './ban.js';
 import { isBanned } from '../../services/bans.js';
@@ -257,23 +258,12 @@ export function registerUserCommands(bot) {
                     return bot.sendMessage(chatId, t('bid.no_username_text'), { parse_mode: 'HTML' }).catch(() => {});
                 }
                 const newPrice = row.leader_id ? row.current_price + row.step : row.current_price;
-                const messageText = t('bid.confirm_text', {
-                    title: row.full_text || row.title,
-                    price: newPrice
-                }) + sellerRatingLine(row);
-                const replyMarkup = confirmBidKb(targetChatId, targetMessageId, newPrice);
-                if (row.photo_id) {
-                    await bot.sendPhoto(chatId, row.photo_id, {
-                        caption: truncateCaption(messageText),
-                        parse_mode: 'HTML',
-                        reply_markup: replyMarkup
-                    });
-                } else {
-                    await bot.sendMessage(chatId, messageText, {
-                        parse_mode: 'HTML',
-                        reply_markup: replyMarkup
-                    });
-                }
+                await sendBidConfirm(bot, chatId, row, {
+                    banner: t('rich.confirm', { price: newPrice }),
+                    kb: confirmBidKb(targetChatId, targetMessageId, newPrice),
+                    note: sellerRatingLine(row).trim() || null,
+                    classicText: t('bid.confirm_text', { title: row.full_text || row.title, price: newPrice }) + sellerRatingLine(row)
+                });
             }
         } else if (payload && payload.startsWith('notify_')) {
             const parts = payload.split('_');

@@ -6,8 +6,8 @@ import { isProfileVisible } from '../../services/visibility.js';
 import { isBanned } from '../../services/bans.js';
 import { deliver } from '../../services/prefs.js';
 import { sellerRatingLine } from './ratings.js';
-import { getAuctionLink, truncateCaption } from '../../utils/utils.js';
-import { editLotKeyboard, editLotText } from '../../utils/lotPost.js';
+import { getAuctionLink, escapeHtml } from '../../utils/utils.js';
+import { editLotKeyboard, editLotText, sendBidConfirm, editBidConfirm } from '../../utils/lotPost.js';
 import { t, getCurrency } from '../../services/i18n.js';
 import { formatInTimeZone } from 'date-fns-tz';
 import { TZ } from '../../config/env.js';
@@ -85,25 +85,13 @@ export function registerBidHandlers(bot) {
                     return bot.sendMessage(chatId, t('bid.error_low_amount', { min: minBid, cur })).catch(() => {});
                 }
 
-                const messageText = t('bid.confirm_text', {
-                    title: auction.full_text || auction.title,
-                    price: amount
-                }) + sellerRatingLine(auction);
-                const replyMarkup = confirmManualBidKb(targetChatId, targetMsgId, amount);
-
                 try {
-                    if (auction.photo_id) {
-                        await bot.sendPhoto(chatId, auction.photo_id, {
-                            caption: truncateCaption(messageText),
-                            parse_mode: 'HTML',
-                            reply_markup: replyMarkup
-                        });
-                    } else {
-                        await bot.sendMessage(chatId, messageText, {
-                            parse_mode: 'HTML',
-                            reply_markup: replyMarkup
-                        });
-                    }
+                    await sendBidConfirm(bot, chatId, auction, {
+                        banner: t('rich.confirm', { price: amount }),
+                        kb: confirmManualBidKb(targetChatId, targetMsgId, amount),
+                        note: sellerRatingLine(auction).trim() || null,
+                        classicText: t('bid.confirm_text', { title: auction.full_text || auction.title, price: amount }) + sellerRatingLine(auction)
+                    });
                 } catch (err) {
                     console.error(`Failed to send manual bid confirmation to ${chatId}:`, err.message);
                 }
@@ -178,28 +166,16 @@ export function registerBidHandlers(bot) {
                         return bot.deleteMessage(chatId, messageId).catch(() => {});
                     }
 
-                    const newText = t('bid.alert_with_details', {
-                        alert: alertText,
-                        title: row.full_text || row.title,
-                        expectedPrice: expectedPrice
-                    });
-                    const newKb = confirmBidKb(target_chat_id, target_message_id, expectedPrice);
-
-                    if (message.photo) {
-                        await bot.editMessageCaption(newText, {
-                            chat_id: chatId,
-                            message_id: messageId,
-                            parse_mode: 'HTML',
-                            reply_markup: newKb
-                        }).catch(() => {});
-                    } else {
-                        await bot.editMessageText(newText, {
-                            chat_id: chatId,
-                            message_id: messageId,
-                            parse_mode: 'HTML',
-                            reply_markup: newKb
-                        }).catch(() => {});
-                    }
+                    await editBidConfirm(bot, message, row, {
+                        banner: `${escapeHtml(alertText)}<br/>${t('rich.confirm', { price: expectedPrice })}`,
+                        kb: confirmBidKb(target_chat_id, target_message_id, expectedPrice),
+                        note: sellerRatingLine(row).trim() || null,
+                        classicText: t('bid.alert_with_details', {
+                            alert: alertText,
+                            title: row.full_text || row.title,
+                            expectedPrice: expectedPrice
+                        })
+                    }).catch(() => {});
                     return;
                 }
 
@@ -240,11 +216,10 @@ export function registerBidHandlers(bot) {
             // The bid is already saved, so a failed edit of the user's own
             // confirmation must not keep the channel post from being updated.
             const successText = t('bid.accepted_text', { price });
-            const editOpts = { chat_id: chatId, message_id: messageId, parse_mode: 'HTML' };
-            await (message.photo
-                ? bot.editMessageCaption(successText, editOpts)
-                : bot.editMessageText(successText, editOpts)
-            ).catch(err => console.error(`Failed to edit bid confirmation for ${chatId}:`, err.message));
+            await editBidConfirm(bot, message, q.getAuction.get(target_chat_id, target_message_id), {
+                banner: successText,
+                classicText: successText
+            }).catch(err => console.error(`Failed to edit bid confirmation for ${chatId}:`, err.message));
 
             await queuePostEdit(target_chat_id, target_message_id,
                 () => refreshAuctionPost(bot, target_chat_id, target_message_id, res.timeExtended));

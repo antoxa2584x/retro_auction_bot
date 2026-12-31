@@ -324,7 +324,7 @@ export function registerManageHandlers(bot) {
 
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                const sent = await sendLotPost(bot, targetChatId, { text: updatedFullText, photoIds });
+                const sent = await sendLotPost(bot, targetChatId, { text: updatedFullText, title: a.title, photoIds });
                 const newMsg = sent.msg;
 
                 // Insert synchronously right after the send (before any further
@@ -636,7 +636,7 @@ export function registerManageHandlers(bot) {
 
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                const sent = await sendLotPost(bot, channelId, { text: auctionPost, photoIds });
+                const sent = await sendLotPost(bot, channelId, { text: auctionPost, title: p.title, photoIds });
                 sentMsg = sent.msg;
 
                 // Insert synchronously right after the send (before any further
@@ -1017,7 +1017,7 @@ export function registerManageHandlers(bot) {
 
                 // Posted without a keyboard: the buttons encode the message_id
                 // Telegram only assigns on send, so they're attached below.
-                const sent = await sendLotPost(bot, targetChatId, { text: updatedFullText, photoIds });
+                const sent = await sendLotPost(bot, targetChatId, { text: updatedFullText, title: a.title, photoIds });
                 const newMsg = sent.msg;
 
                 // Insert synchronously right after the send (before any further

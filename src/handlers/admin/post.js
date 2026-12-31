@@ -414,6 +414,7 @@ export function registerPostHandlers(bot) {
                 const watermarked = sessionData.photo_id ? await buildWatermarkedPhoto(bot, sessionData.photo_id) : null;
                 const sent = await sendLotPost(bot, channelId, {
                     text: auctionPost,
+                    title: sessionData.title,
                     photoIds: sessionData.photo_ids?.length ? sessionData.photo_ids : (sessionData.photo_id ? [sessionData.photo_id] : []),
                     mainUpload: watermarked,
                     uploadOptions: WATERMARK_FILE_OPTIONS

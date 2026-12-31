@@ -18,7 +18,8 @@
 import { InputFile, TelegramApiError } from 'node-telegram-bot-api';
 import { q } from '../services/db.js';
 import { logWarn } from '../services/logger.js';
-import { truncateCaption } from './html.js';
+import { t, getCurrency } from '../services/i18n.js';
+import { truncateCaption, stripHtml } from './html.js';
 
 export const RICH = 'rich';
 
@@ -41,6 +42,127 @@ function escapeAttr(value) {
  */
 export function captionToRichHtml(text) {
     return `<p>${String(text || '').trim().replace(/\n/g, '<br/>')}</p>`;
+}
+
+/**
+ * Lifts the lot name out of the text into a heading. The name is the first
+ * line of the description (see deriveTitle), right under the post header
+ * ("🎮 Аукціон! #активний"), so the text is split around that line: the header
+ * stays above the heading and the rest goes below it, the name shown once.
+ *
+ * @param {string} text - Caption-style HTML of the lot.
+ * @param {string} [title] - The lot title as stored (safe HTML).
+ * @returns {{before: string, heading: string, after: string}} Without a title,
+ *   or when no line is just the name, `heading` is empty (or the text stays
+ *   whole in `after`, under the heading).
+ */
+export function splitTitle(text, title) {
+    const name = stripHtml(title || '');
+    const whole = String(text || '');
+    if (!name) return { before: '', heading: '', after: whole };
+    const lines = whole.split('\n');
+    const at = lines.findIndex(line => stripHtml(line) === name);
+    const heading = `<h3>${name}</h3>`;
+    if (at === -1) return { before: '', heading, after: whole };
+    return {
+        before: lines.slice(0, at).join('\n').trim(),
+        heading,
+        after: lines.slice(at + 1).join('\n').trim()
+    };
+}
+
+/** Plain, lower-cased labels of the technical lines (min bid, step, end, type, price). */
+function technicalLabels() {
+    const setting = (key, fallback) => q.getSetting.get(key)?.value || t(fallback);
+    return [
+        setting('AUCTION_MIN_BID_TEXT', 'parse.defaults.min_bid'),
+        setting('AUCTION_BID_STEP_TEXT', 'parse.defaults.bid_step'),
+        setting('AUCTION_END_DATE_TEXT', 'parse.defaults.end_date'),
+        setting('AUCTION_TYPE_TEXT', 'parse.defaults.auction_type'),
+        t('bid.price_label'),
+    ].map(label => stripHtml(label).toLowerCase()).filter(Boolean);
+}
+
+/**
+ * Splits the part of a lot's text below its name into what the rich layout
+ * shows differently: the description (with the seller line), the technical
+ * lines as label/value rows, the notes a row carried after " — " (the auction
+ * type's explanation), and the footer below them.
+ *
+ * Works from the stored text rather than the row's numbers, so labels edited
+ * in the settings and an end date a late bid moved come through as posted.
+ *
+ * @param {string} text - Caption-style HTML below the lot name.
+ * @returns {{description: string, rows: string[][], notes: string[], footer: string}|null}
+ *   null when the text has no technical lines (a hand-typed post, say).
+ */
+export function splitLotBody(text) {
+    const lines = String(text || '').split('\n');
+    const labels = technicalLabels();
+    const isTechnical = line => {
+        const plain = stripHtml(line).toLowerCase();
+        return !!plain && labels.some(label => plain.startsWith(label));
+    };
+    const first = lines.findIndex(isTechnical);
+    if (first === -1) return null;
+    const last = lines.findLastIndex(isTechnical);
+
+    const rows = [];
+    const notes = [];
+    for (const line of lines.slice(first, last + 1)) {
+        const colon = line.indexOf(':');
+        if (!line.trim()) continue;
+        if (!isTechnical(line) || colon === -1) {
+            notes.push(line.trim());
+            continue;
+        }
+        let value = line.slice(colon + 1).trim();
+        const dash = value.indexOf(' — ');
+        if (dash !== -1) {
+            notes.push(value);
+            value = value.slice(0, dash).trim();
+        }
+        rows.push([line.slice(0, colon).trim(), value]);
+    }
+    return {
+        description: lines.slice(0, first).join('\n').trim(),
+        rows,
+        notes,
+        footer: lines.slice(last + 1).join('\n').trim()
+    };
+}
+
+/** The finished-lot banner: what it sold for, or that nobody bid. */
+function outcomeHtml(outcome) {
+    if (!outcome) return '';
+    const text = outcome.sold
+        ? t('rich.sold', { price: outcome.price, cur: getCurrency() })
+        : t('rich.unsold');
+    return `<aside>${text}</aside>`;
+}
+
+/**
+ * The lot text below its name, laid out: description, a divider, the
+ * technical lines as a table, and the auction terms folded into a details
+ * block. Text without technical lines stays one paragraph.
+ */
+function bodyHtml(text) {
+    const sections = splitLotBody(text);
+    if (!sections) return [captionToRichHtml(text)];
+    const parts = [];
+    if (sections.description) parts.push(captionToRichHtml(sections.description));
+    if (sections.rows.length) {
+        // A blank line between the description and the table. No divider: it
+        // looked bad on mobile.
+        if (parts.length) parts.push('<p><br/></p>');
+        parts.push(`<table compact>${sections.rows.map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`).join('')}</table>`);
+    }
+    const terms = [...sections.notes, sections.footer].filter(Boolean);
+    if (terms.length) {
+        // Blank lines between the terms, like the gaps they had in the caption.
+        parts.push(`<details><summary>${t('rich.terms')}</summary>${terms.map(captionToRichHtml).join('<p><br/></p>')}</details>`);
+    }
+    return parts;
 }
 
 /** Renders an inline keyboard as rich-message button rows. */
@@ -68,9 +190,14 @@ export function keyboardToRichHtml(kb) {
  * @param {string} text - Caption-style HTML of the lot.
  * @param {string[]} photoIds - file_ids, main photo first.
  * @param {Object} [kb] - Inline keyboard to render as in-post buttons.
- * @param {Buffer} [mainUpload] - Bytes to upload in place of photoIds[0] (the watermarked main photo).
+ * @param {Object} [options]
+ * @param {string} [options.title] - Lot title, shown as a heading after the post header.
+ * @param {Buffer} [options.mainUpload] - Bytes to upload in place of photoIds[0] (the watermarked main photo).
+ * @param {{sold: boolean, price?: number}} [options.outcome] - A finished lot's result, shown under the name.
+ * @param {string} [options.banner] - HTML for a banner right after the photos.
+ * @param {string} [options.note] - HTML line shown right above the buttons.
  */
-export function buildRichLot(text, photoIds = [], kb = null, mainUpload = null) {
+export function buildRichLot(text, photoIds = [], kb = null, { title = null, mainUpload = null, outcome = null, banner = null, note = null } = {}) {
     const ids = [...new Set(photoIds.filter(Boolean))].slice(0, MAX_RICH_MEDIA);
     const media = ids.map((id, i) => ({
         id: `p${i}`,
@@ -83,7 +210,17 @@ export function buildRichLot(text, photoIds = [], kb = null, mainUpload = null) 
     const parts = [];
     if (media.length > 1) parts.push(`<tg-slideshow>${imgs}</tg-slideshow>`);
     else if (media.length === 1) parts.push(imgs);
-    parts.push(captionToRichHtml(text));
+    // A free-text banner (the bid confirmation's amount or result) is what the
+    // message is about, so it comes right after the photos; a finished lot's
+    // outcome sits under its name.
+    if (banner) parts.push(`<aside>${banner}</aside>`);
+    const { before, heading, after } = splitTitle(text, title);
+    if (before) parts.push(captionToRichHtml(before));
+    if (heading) parts.push(heading);
+    const outcomeBanner = banner ? '' : outcomeHtml(outcome);
+    if (outcomeBanner) parts.push(outcomeBanner);
+    parts.push(...bodyHtml(after));
+    if (note) parts.push(captionToRichHtml(note));
     const buttons = keyboardToRichHtml(kb);
     if (buttons) parts.push(buttons);
     const message = { html: parts.join('\n') };
@@ -114,6 +251,7 @@ function firstRichPhotoId(message) {
  * @param {number} chatId - Channel to post to.
  * @param {Object} params
  * @param {string} params.text - Caption-style HTML of the lot.
+ * @param {string} [params.title] - Lot title, the rich post's heading.
  * @param {string[]} [params.photoIds] - file_ids, main photo first.
  * @param {Buffer} [params.mainUpload] - Watermarked main photo to upload instead of photoIds[0].
  * @param {Object} [params.uploadOptions] - File options for the classic upload.
@@ -121,12 +259,12 @@ function firstRichPhotoId(message) {
  *   `kind` is RICH or null (classic); `mainPhotoId` is the file_id to store as the
  *   main photo (a fresh one when the watermarked bytes were uploaded).
  */
-export async function sendLotPost(bot, chatId, { text, photoIds = [], mainUpload = null, uploadOptions } = {}) {
+export async function sendLotPost(bot, chatId, { text, title = null, photoIds = [], mainUpload = null, uploadOptions } = {}) {
     const mainId = photoIds[0] || null;
 
     if (useRichPosts()) {
         try {
-            const msg = await bot.sendRichMessage(chatId, buildRichLot(text, photoIds, null, mainUpload));
+            const msg = await bot.sendRichMessage(chatId, buildRichLot(text, photoIds, null, { title, mainUpload }));
             let mainPhotoId = mainId;
             if (mainUpload) {
                 mainPhotoId = firstRichPhotoId(msg);
@@ -143,8 +281,7 @@ export async function sendLotPost(bot, chatId, { text, photoIds = [], mainUpload
             // timeout or dropped connection may have published it anyway, and a
             // classic copy would leave a duplicate lot with no row behind it; a
             // flood wait would hit the classic post too.
-            const refused = e.cause instanceof TelegramApiError && e.response?.status === 400;
-            if (!refused) throw e;
+            if (!richRefused(e)) throw e;
             logWarn('rich_post_failed_fallback_classic', { chat_id: chatId, error: e });
         }
     }
@@ -171,6 +308,73 @@ function storedKb(row) {
     try { return row.post_kb ? JSON.parse(row.post_kb) : null; } catch { return null; }
 }
 
+/** True when Telegram answered a rich message with a refusal, not a lost connection or a flood wait. */
+function richRefused(e) {
+    return e?.cause instanceof TelegramApiError && e.response?.status === 400;
+}
+
+/**
+ * The bid confirmation a user gets in their private chat: the lot laid out
+ * like its channel post, a banner with the amount (or the outcome of the
+ * bid), the seller's rating and the confirm buttons.
+ *
+ * @param {Object} row - The auction row.
+ * @param {Object} params
+ * @param {string} params.banner - HTML for the banner under the name.
+ * @param {Object} [params.kb] - Inline keyboard to render as buttons.
+ * @param {string} [params.note] - HTML line above the buttons (the seller rating).
+ */
+export function buildBidConfirm(row, { banner, kb = null, note = null }) {
+    return buildRichLot(row.full_text || row.title, photoIdsOf(row), kb, { title: row.title, banner, note });
+}
+
+/**
+ * Sends a bid confirmation: rich like the channel posts (see buildBidConfirm),
+ * or the classic photo + caption when rich posts are off or Telegram refuses one.
+ *
+ * @param {TelegramClient} bot
+ * @param {number} chatId - The user's private chat.
+ * @param {Object} row - The auction row.
+ * @param {Object} params - buildBidConfirm's params, plus `classicText`: the caption-style text for the fallback.
+ */
+export async function sendBidConfirm(bot, chatId, row, { banner, kb, note, classicText }) {
+    if (useRichPosts()) {
+        try {
+            return await bot.sendRichMessage(chatId, buildBidConfirm(row, { banner, kb, note }));
+        } catch (e) {
+            if (!richRefused(e)) throw e;
+            logWarn('rich_bid_confirm_failed_fallback_classic', { chat_id: chatId, error: e });
+        }
+    }
+    const opts = { parse_mode: 'HTML', reply_markup: kb };
+    return row.photo_id
+        ? bot.sendPhoto(chatId, row.photo_id, { ...opts, caption: truncateCaption(classicText) })
+        : bot.sendMessage(chatId, classicText, opts);
+}
+
+/**
+ * Rewrites a bid confirmation in place, in whichever form it was sent.
+ *
+ * @param {TelegramClient} bot
+ * @param {Object} message - The confirmation message, from the callback query.
+ * @param {Object|null} row - The auction row; without it the rich form is just the banner.
+ * @param {Object} params - buildBidConfirm's params, plus `classicText` for a classic message.
+ */
+export async function editBidConfirm(bot, message, row, { banner, kb = null, note, classicText }) {
+    const target = { chat_id: message.chat.id, message_id: message.message_id };
+    // A rich message carries neither text nor a caption.
+    const isRich = !!message.rich_message || (message.text === undefined && message.caption === undefined);
+    if (isRich) {
+        const rich = row ? buildBidConfirm(row, { banner, kb, note }) : buildRichLot(`<b>${banner}</b>`, [], kb);
+        return bot.editRichMessage(rich, target);
+    }
+    const opts = { ...target, parse_mode: 'HTML' };
+    if (kb) opts.reply_markup = kb;
+    return message.photo
+        ? bot.editMessageCaption(truncateCaption(classicText), opts)
+        : bot.editMessageText(classicText, opts);
+}
+
 /** Pending rich edits per post, so they reach Telegram in the order they were made. */
 const richEdits = new Map();
 
@@ -191,7 +395,9 @@ function editRich(bot, chatId, messageId, change) {
         if (!row) return;
         const text = 'text' in change ? change.text : row.full_text;
         const kb = 'kb' in change ? change.kb : storedKb(row);
-        await bot.editRichMessage(buildRichLot(text, photoIdsOf(row), kb), { chat_id: chatId, message_id: messageId });
+        // The row is marked finished before the closing edits run, so they show the result.
+        const outcome = row.status === 'finished' ? { sold: !!row.leader_id, price: row.current_price } : null;
+        await bot.editRichMessage(buildRichLot(text, photoIdsOf(row), kb, { title: row.title, outcome }), { chat_id: chatId, message_id: messageId });
         q.setPostKb.run(kb ? JSON.stringify(kb) : null, chatId, messageId);
     };
     const next = (richEdits.get(key) || Promise.resolve()).catch(() => {}).then(run);

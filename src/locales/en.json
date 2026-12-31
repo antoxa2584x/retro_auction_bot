@@ -615,5 +615,11 @@
     "kb": {
       "summary": "📊 Summary"
     }
+  },
+  "rich": {
+    "terms": "ℹ️ More details",
+    "sold": "🏆 Sold for <b>{{price}} {{cur}}</b>",
+    "unsold": "🏁 No bids",
+    "confirm": "💰 Your bid: <b>{{price}} {{cur}}</b>"
   }
 }
